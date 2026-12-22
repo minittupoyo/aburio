@@ -6,6 +6,7 @@ mod assets;
 mod input;
 mod library;
 mod lyrics;
+mod media;
 mod model;
 mod net;
 mod player;
@@ -44,7 +45,7 @@ fn main() -> anyhow::Result<()> {
                 ..Default::default()
             };
             cx.open_window(options, |window, cx| {
-                let root = cx.new(|cx| ui::Root::new(api, cx));
+                let root = cx.new(|cx| ui::Root::new(api, window, cx));
                 let focus = root.read(cx).focus.clone();
                 window.focus(&focus, cx);
                 root

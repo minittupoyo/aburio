@@ -11,16 +11,20 @@ use std::{
     time::{Duration, Instant},
 };
 
+use futures::{StreamExt, channel::mpsc};
 use gpui::{
     App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable, Font, FontFallbacks,
     KeyDownEvent, Pixels, ScrollHandle, Task, Window, div, font, point, prelude::*, px,
 };
+
+use souvlaki::{MediaControlEvent, SeekDirection};
 
 use crate::{
     api::{Api, Collection, Explore, Home, SearchResults},
     input::{Submitted, TextInput},
     library::Library,
     lyrics::{self, Lyrics},
+    media::{self, Media},
     model::{CardKind, Shelf, Track},
     net,
     player::{self, Player},
@@ -78,6 +82,7 @@ pub struct Root {
     pub queue: Queue,
     pub library: Library,
     player: Player,
+    media: Option<Media>,
     /// 再生中の音声。同じ曲の再生し直しに使う
     audio: Option<(String, Arc<[u8]>)>,
     prefetch: Option<Prefetch>,
@@ -117,7 +122,20 @@ impl Focusable for Root {
 }
 
 impl Root {
-    pub fn new(api: Api, cx: &mut Context<Self>) -> Self {
+    pub fn new(api: Api, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (sender, mut events) = mpsc::unbounded();
+        let media = Media::new(window, sender);
+        cx.spawn_in(window, async move |this, cx| {
+            while let Some(event) = events.next().await {
+                let handled = this.update_in(cx, |this, window, cx| {
+                    this.on_media_event(event, window, cx)
+                });
+                if handled.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         let input = cx.new(|cx| TextInput::new("曲、アーティスト、アルバムを検索", cx));
         // 入力の有無でクリアボタンを出し分ける
         cx.observe(&input, |_, _, cx| cx.notify()).detach();
@@ -156,6 +174,7 @@ impl Root {
             queue: Queue::default(),
             library,
             player,
+            media,
             audio: None,
             prefetch: None,
             panel: None,
@@ -545,7 +564,61 @@ impl Root {
         cx.notify();
     }
 
+    fn on_media_event(
+        &mut self,
+        event: MediaControlEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let signed = |direction, secs: f64| match direction {
+            SeekDirection::Forward => secs,
+            SeekDirection::Backward => -secs,
+        };
+        match event {
+            MediaControlEvent::Toggle => self.toggle_play(cx),
+            MediaControlEvent::Play if !self.is_playing() => self.toggle_play(cx),
+            MediaControlEvent::Pause | MediaControlEvent::Stop if self.is_playing() => {
+                self.toggle_play(cx)
+            }
+            MediaControlEvent::Next => self.next(cx),
+            MediaControlEvent::Previous => self.previous(cx),
+            MediaControlEvent::Seek(direction) => {
+                self.seek_to((self.position + signed(direction, 5.)).max(0.), cx)
+            }
+            MediaControlEvent::SeekBy(direction, by) => self.seek_to(
+                (self.position + signed(direction, by.as_secs_f64())).max(0.),
+                cx,
+            ),
+            MediaControlEvent::SetPosition(to) => self.seek_to(to.0.as_secs_f64(), cx),
+            MediaControlEvent::SetVolume(volume) => {
+                self.set_volume(volume as f32, cx);
+                self.library.save();
+            }
+            MediaControlEvent::Raise => window.activate_window(),
+            MediaControlEvent::Quit => cx.quit(),
+            _ => {}
+        }
+    }
+
+    fn sync_media(&mut self) {
+        let Some(media) = &mut self.media else {
+            return;
+        };
+        let track = self.queue.current();
+        // 読み込み中は`playing`がfalseなので一時停止になる
+        let state = if track.is_none() {
+            media::State::Stopped
+        } else if self.player.playing {
+            media::State::Playing
+        } else {
+            media::State::Paused
+        };
+        media.update(track, state, self.position, self.duration);
+        media.set_volume(self.library.volume);
+    }
+
     fn tick(&mut self, cx: &mut Context<Self>) {
+        self.sync_media();
         if self.player.take_ended() {
             self.position = 0.;
             if self.queue.advance(true) {

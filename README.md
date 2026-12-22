@@ -27,6 +27,8 @@ cargo run --release
 
 ## 操作
 
+OSの「再生中」表示とメディアキーに対応する(LinuxはMPRIS、WindowsはSMTC、macOSはNow Playing)。ウィンドウ内のキー操作は次のとおり。
+
 | キー | 動作 |
 | --- | --- |
 | Space | 再生/一時停止 |
