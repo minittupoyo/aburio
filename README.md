@@ -21,6 +21,10 @@ cargo run --release
 
 配布用のLinuxバイナリは、Dockerで`./packaging/build-linux.sh`を実行すると`dist/aburio`にできる。Windows、macOSを含む各環境のビルドはGitHub Actions(`.github/workflows/build.yml`)で行う。
 
+## 歌詞
+
+[LRCLIB](https://lrclib.net)の同期歌詞を表示し、行を押すとその位置へ移動する。見つからない場合はYouTube Musicの歌詞を表示する。歌詞パネルを開くと、曲名、アーティスト名、アルバム名、曲の長さをLRCLIBへ送る。
+
 ## 操作
 
 | キー | 動作 |

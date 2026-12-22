@@ -1,12 +1,15 @@
 //! ナビゲーションレール、各ページ、サイドパネル
 
+use std::time::Instant;
+
 use gpui::{
     AnimationExt, AnyElement, Context, Div, Focusable, FontWeight, MouseButton, SharedString,
     SpringAnimation, Stateful, div, prelude::*, px, rgb,
 };
 
-use super::{Content, Lyrics, Panel, Root, Route, components::*};
+use super::{Content, Panel, Root, Route, components::*};
 use crate::{
+    lyrics::{self, Lyrics},
     model::{Card, CardKind, Shelf, Track, format_time},
     theme,
 };
@@ -700,18 +703,29 @@ impl Root {
                     .pt_8()
                     .child(loading_indicator("lyrics-loading", 48., t.primary))
                     .into_any_element(),
-                Lyrics::Ready(text) => div()
+                Lyrics::Plain(text, source) => div()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
                     .px_2()
-                    .text_size(px(18.))
-                    .line_height(px(32.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(text.clone())
+                    .child(
+                        div()
+                            .text_size(px(18.))
+                            .line_height(px(32.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(text.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(t.on_surface_variant)
+                            .child(format!("歌詞: {}", source.name())),
+                    )
                     .into_any_element(),
-                Lyrics::Missing => div()
-                    .px_2()
-                    .text_color(t.on_surface_variant)
-                    .child("歌詞はありません")
-                    .into_any_element(),
+                Lyrics::Instrumental => self.lyrics_notice("インストゥルメンタル"),
+                Lyrics::Missing => self.lyrics_notice("歌詞はありません"),
+                // 同期歌詞は行ごとにスクロール領域へ直接並べる
+                Lyrics::Synced(_) => div().into_any_element(),
             },
         };
         div()
@@ -732,24 +746,100 @@ impl Root {
                     .child(tab("tab-queue", "キュー", Panel::Queue, cx))
                     .child(tab("tab-lyrics", "歌詞", Panel::Lyrics, cx)),
             )
-            .child(
-                div()
+            .child({
+                let scroll = div()
                     .id(match panel {
                         Panel::Queue => "panel-queue",
                         Panel::Lyrics => "panel-lyrics",
                     })
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .child(enter(
-                        match (panel, &self.lyrics) {
-                            (Panel::Queue, _) => "queue-enter",
-                            (Panel::Lyrics, Lyrics::Loading) => "lyrics-loading-enter",
-                            (Panel::Lyrics, _) => "lyrics-enter",
-                        },
-                        div().child(body),
-                    )),
-            )
+                    .overflow_y_scroll();
+                match &self.lyrics {
+                    Lyrics::Synced(lines) if panel == Panel::Lyrics => scroll
+                        .track_scroll(&self.lyrics_scroll)
+                        .on_scroll(cx.listener(|this, _, _, _| {
+                            this.lyrics_hold = Some(Instant::now());
+                        }))
+                        .children(self.synced_lines(lines, cx))
+                        .into_any_element(),
+                    _ => scroll
+                        .child(enter(
+                            match (panel, &self.lyrics) {
+                                (Panel::Queue, _) => "queue-enter",
+                                (Panel::Lyrics, Lyrics::Loading) => "lyrics-loading-enter",
+                                (Panel::Lyrics, _) => "lyrics-enter",
+                            },
+                            div().child(body),
+                        ))
+                        .into_any_element(),
+                }
+            })
+    }
+
+    fn lyrics_notice(&self, text: &'static str) -> AnyElement {
+        div()
+            .px_2()
+            .text_color(self.theme.on_surface_variant)
+            .child(text)
+            .into_any_element()
+    }
+
+    /// 現在の行を強調する。行を押すとその位置へ移動する
+    fn synced_lines(&self, lines: &[lyrics::Line], cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let t = &self.theme;
+        let current = lyrics::current_lines(lines, self.position);
+        let mut children: Vec<_> = lines
+            .iter()
+            .enumerate()
+            .map(|(i, line)| {
+                let active = current.contains(&i);
+                let time = line.time;
+                let text = if line.text.is_empty() {
+                    "♪".to_string()
+                } else {
+                    line.text.clone()
+                };
+                div()
+                    .id(("lyric", i))
+                    .px_2()
+                    .py_2()
+                    .rounded(px(12.))
+                    .text_size(px(20.))
+                    .line_height(px(30.))
+                    .font_weight(FontWeight::BOLD)
+                    .when(active, |el| el.text_color(t.primary))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(t.surface_container_high))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.lyrics_hold = None;
+                        this.seek_to(time, cx);
+                    }))
+                    .child(text)
+                    .with_spring(
+                        ("lyric-fade", i),
+                        SpringAnimation::new(theme::spatial_default()).to(if active {
+                            1.
+                        } else {
+                            0.
+                        }),
+                        |el, v: f32| el.opacity((0.4 + 0.6 * v).clamp(0., 1.)),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        children.push(
+            div()
+                .px_2()
+                .pt_4()
+                // 最後の行も追従位置まで上げられる余白
+                .pb(px(320.))
+                .text_size(px(12.))
+                .text_color(t.on_surface_variant)
+                .child("歌詞: LRCLIB")
+                .into_any_element(),
+        );
+        children
     }
 
     fn queue_row(

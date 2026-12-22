@@ -5,6 +5,7 @@ mod api;
 mod assets;
 mod input;
 mod library;
+mod lyrics;
 mod model;
 mod net;
 mod player;

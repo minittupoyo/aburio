@@ -4,17 +4,23 @@ mod components;
 mod pages;
 mod player_bar;
 
-use std::{cell::Cell, rc::Rc, sync::Arc, time::Duration};
+use std::{
+    cell::Cell,
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use gpui::{
     App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable, Font, FontFallbacks,
-    KeyDownEvent, Pixels, ScrollHandle, Task, Window, div, font, prelude::*, px,
+    KeyDownEvent, Pixels, ScrollHandle, Task, Window, div, font, point, prelude::*, px,
 };
 
 use crate::{
     api::{Api, Collection, Explore, Home, SearchResults},
     input::{Submitted, TextInput},
     library::Library,
+    lyrics::{self, Lyrics},
     model::{CardKind, Shelf, Track},
     net,
     player::{self, Player},
@@ -57,12 +63,6 @@ pub enum Panel {
     Lyrics,
 }
 
-pub enum Lyrics {
-    Loading,
-    Ready(String),
-    Missing,
-}
-
 /// 曲IDと取得済みまたは取得中の音声
 struct Prefetch {
     id: String,
@@ -86,6 +86,10 @@ pub struct Root {
     pub panel_shown: Option<Panel>,
     pub lyrics: Lyrics,
     lyrics_id: String,
+    pub lyrics_scroll: ScrollHandle,
+    /// 手動でスクロールした時刻。しばらく自動追従を止める
+    pub lyrics_hold: Option<Instant>,
+    lyrics_frame: Option<Instant>,
     pub position: f64,
     pub duration: f64,
     /// ドラッグ中のシーク位置(0..1)
@@ -158,6 +162,9 @@ impl Root {
             panel_shown: None,
             lyrics: Lyrics::Missing,
             lyrics_id: String::new(),
+            lyrics_scroll: ScrollHandle::new(),
+            lyrics_hold: None,
+            lyrics_frame: None,
             position: 0.,
             duration: 0.,
             seeking: None,
@@ -314,6 +321,11 @@ impl Root {
                     }
                     Err(e) => this.playback_failed(format!("{e:#}"), cx),
                 }
+                // 歌詞の照合には実際の長さを使う
+                if let Some(duration) = this.player.duration() {
+                    this.duration = duration;
+                }
+                this.load_lyrics(cx);
                 cx.notify();
             });
         });
@@ -399,36 +411,79 @@ impl Root {
     }
 
     pub fn load_lyrics(&mut self, cx: &mut Context<Self>) {
-        let id = self
-            .queue
-            .current()
-            .map(|t| t.id.clone())
-            .unwrap_or_default();
+        let track = self.queue.current().cloned();
+        let id = track.as_ref().map(|t| t.id.clone()).unwrap_or_default();
         if self.panel != Some(Panel::Lyrics) || id == self.lyrics_id {
             return;
         }
-        self.lyrics_id = id.clone();
-        if id.is_empty() {
-            self.lyrics = Lyrics::Missing;
+        self.lyrics_scroll = ScrollHandle::new();
+        self.lyrics_hold = None;
+        // 読み込み中は長さが確定していないので、完了後に取得する
+        if self.resolving {
+            self.lyrics = Lyrics::Loading;
+            self.lyrics_id.clear();
+            self.lyrics_task = Task::ready(());
             return;
         }
+        self.lyrics_id = id;
+        let Some(track) = track else {
+            self.lyrics = Lyrics::Missing;
+            return;
+        };
         self.lyrics = Lyrics::Loading;
-        let api = self.api.clone();
+        let fetch = lyrics::fetch(self.api.clone(), track, self.duration);
         self.lyrics_task = cx.spawn(async move |this, cx| {
-            let result = api.lyrics(id).await;
+            let result = fetch.await;
             let _ = this.update(cx, |this, cx| {
-                this.lyrics = match result {
-                    Ok(Some(text)) => Lyrics::Ready(text),
-                    Ok(None) => Lyrics::Missing,
-                    Err(e) => {
-                        this.lyrics_id.clear();
-                        this.notify_message(format!("歌詞を取得できません: {e:#}"), cx);
-                        Lyrics::Missing
-                    }
-                };
+                this.lyrics = result.unwrap_or_else(|e| {
+                    this.lyrics_id.clear();
+                    this.notify_message(format!("歌詞を取得できません: {e:#}"), cx);
+                    Lyrics::Missing
+                });
                 cx.notify();
             });
         });
+    }
+
+    /// 現在の行が表示域の上から1/3付近に来るスクロール位置との差
+    fn lyrics_distance(&self) -> Option<Pixels> {
+        let held = self
+            .lyrics_hold
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(4));
+        let Lyrics::Synced(lines) = &self.lyrics else {
+            return None;
+        };
+        if held || self.panel != Some(Panel::Lyrics) {
+            return None;
+        }
+        let ix = lyrics::current_lines(lines, self.position).start;
+        let scroll = &self.lyrics_scroll;
+        let item = scroll.bounds_for_item(ix)?;
+        let view = scroll.bounds();
+        let max = scroll.max_offset().y.max(px(0.));
+        let target = (view.top() + view.size.height * 0.33 - item.top())
+            .min(px(0.))
+            .max(-max);
+        let distance = target - scroll.offset().y;
+        (distance.abs() > px(0.5)).then_some(distance)
+    }
+
+    /// ディスプレイのリフレッシュレートに合わせて毎フレーム寄せる
+    fn follow_lyrics(&mut self, window: &mut Window) {
+        let Some(distance) = self.lyrics_distance() else {
+            self.lyrics_frame = None;
+            return;
+        };
+        let now = Instant::now();
+        let elapsed = self
+            .lyrics_frame
+            .replace(now)
+            .map_or(0.007, |last| (now - last).as_secs_f32().min(0.033));
+        let offset = self.lyrics_scroll.offset();
+        let step = distance * (1. - (-6. * elapsed).exp());
+        self.lyrics_scroll
+            .set_offset(point(offset.x, offset.y + step));
+        window.request_animation_frame();
     }
 
     pub fn is_playing(&self) -> bool {
@@ -513,6 +568,10 @@ impl Root {
         if let Some(duration) = self.player.duration() {
             self.duration = duration;
         }
+        // 停止中もスクロールを始められるように再描画する
+        if self.lyrics_distance().is_some() {
+            cx.notify();
+        }
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -541,7 +600,8 @@ impl Root {
 }
 
 impl Render for Root {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_lyrics(window);
         let t = &self.theme;
         div()
             .size_full()
