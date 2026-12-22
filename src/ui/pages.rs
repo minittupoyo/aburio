@@ -1,0 +1,774 @@
+//! ナビゲーションレール、各ページ、サイドパネル
+
+use gpui::{
+    AnimationExt, AnyElement, Context, Div, Focusable, FontWeight, MouseButton, SharedString,
+    SpringAnimation, Stateful, div, prelude::*, px, rgb,
+};
+
+use super::{Content, Lyrics, Panel, Root, Route, components::*};
+use crate::{
+    model::{Card, CardKind, Shelf, Track, format_time},
+    theme,
+};
+
+const CARD_SIZE: f32 = 160.;
+
+impl Root {
+    pub(super) fn render_rail(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let t = &self.theme;
+        let current = self.pages.first().map(|p| &p.route);
+        let items = [
+            (Route::Home, "home", "ホーム"),
+            (Route::Explore, "explore", "探索"),
+            (Route::Library, "library_music", "ライブラリ"),
+        ];
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .items_center()
+            .gap_3()
+            .w(px(96.))
+            .pt_6()
+            .children(items.into_iter().map(|(route, name, label)| {
+                let selected = current == Some(&route);
+                let (name, color) = if selected {
+                    (format!("{name}-fill"), t.on_secondary_container)
+                } else {
+                    (name.to_string(), t.on_surface_variant)
+                };
+                let pill = t.secondary_container;
+                div()
+                    .id(label)
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_1()
+                    .w_full()
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.show_root(route.clone(), cx);
+                    }))
+                    .child(
+                        div()
+                            .relative()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .w(px(56.))
+                            .h(px(32.))
+                            .child(
+                                div()
+                                    .absolute()
+                                    .h_full()
+                                    .rounded(px(16.))
+                                    .bg(pill)
+                                    .with_spring(
+                                        SharedString::from(format!("pill-{label}")),
+                                        SpringAnimation::new(theme::spatial_fast())
+                                            .to(if selected { 1. } else { 0. }),
+                                        |el, v: f32| el.w(px(56. * v.max(0.))).opacity(v.min(1.)),
+                                    ),
+                            )
+                            .child(icon(&name, 24., color)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .when(selected, |el| el.font_weight(FontWeight::BOLD))
+                            .child(label),
+                    )
+            }))
+    }
+
+    pub(super) fn render_content(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let t = &self.theme;
+        let page = self.page();
+        let body = match &page.content {
+            Content::Loading => div()
+                .flex()
+                .justify_center()
+                .pt(px(120.))
+                .child(loading_indicator("page-loading", 56., t.primary))
+                .into_any_element(),
+            Content::Error(error) => self.render_error(error, cx),
+            Content::Home(home) => div()
+                .flex()
+                .flex_col()
+                .gap_8()
+                .when(!home.quick.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_3()
+                            .child(headline("クイックピック"))
+                            .child(self.track_list("quick", &home.quick, cx)),
+                    )
+                })
+                .children(self.shelves(&home.shelves, cx))
+                .into_any_element(),
+            Content::Explore(explore) => div()
+                .flex()
+                .flex_col()
+                .gap_8()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(headline("ムードとジャンル"))
+                        .child(div().flex().flex_wrap().gap_2().children(
+                            explore.genres.iter().map(|genre| {
+                                let route = Route::Genre(genre.id.clone(), genre.name.clone());
+                                div()
+                                    .id(SharedString::from(genre.id.clone()))
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .h(px(40.))
+                                    .px_4()
+                                    .rounded(px(20.))
+                                    .bg(t.surface_container_high)
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(t.surface_container_highest))
+                                    .active(|s| s.rounded(px(8.)))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.navigate(route.clone(), cx)
+                                    }))
+                                    .child(div().size(px(12.)).rounded(px(4.)).bg(rgb(genre.color)))
+                                    .child(genre.name.clone())
+                            }),
+                        )),
+                )
+                .children(self.shelves(&explore.shelves, cx))
+                .into_any_element(),
+            Content::Genre(shelves) => {
+                let title = match &page.route {
+                    Route::Genre(_, name) => name.clone(),
+                    _ => String::new(),
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_8()
+                    .child(headline(title))
+                    .children(self.shelves(shelves, cx))
+                    .into_any_element()
+            }
+            Content::Search(results) => div()
+                .flex()
+                .flex_col()
+                .gap_8()
+                .when(
+                    results.tracks.is_empty() && results.shelves.is_empty(),
+                    |el| el.child("見つかりませんでした"),
+                )
+                .when(!results.tracks.is_empty(), |el| {
+                    let top: Vec<_> = results.tracks.iter().take(8).cloned().collect();
+                    el.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_3()
+                            .child(headline("曲"))
+                            .child(self.track_list("songs", &top, cx)),
+                    )
+                })
+                .children(self.shelves(&results.shelves, cx))
+                .into_any_element(),
+            Content::Collection(c) => {
+                let radius = if c.kind == CardKind::Artist {
+                    100.
+                } else {
+                    28.
+                };
+                let header =
+                    div()
+                        .flex()
+                        .gap_6()
+                        .items_end()
+                        .child(artwork(&c.thumb, 200., radius, t))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_3()
+                                .child(
+                                    div()
+                                        .text_size(px(36.))
+                                        .line_height(px(44.))
+                                        .font_weight(FontWeight::EXTRA_BOLD)
+                                        .line_clamp(2)
+                                        .child(c.title.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_color(t.on_surface_variant)
+                                        .child(c.subtitle.clone()),
+                                )
+                                .when(!c.description.is_empty(), |el| {
+                                    el.child(
+                                        div()
+                                            .text_color(t.on_surface_variant)
+                                            .line_clamp(2)
+                                            .child(c.description.clone()),
+                                    )
+                                })
+                                .when(!c.tracks.is_empty(), |el| {
+                                    let (all, shuffled) = (c.tracks.clone(), c.tracks.clone());
+                                    el.child(
+                                        div()
+                                            .flex()
+                                            .gap_2()
+                                            .child(
+                                                button(
+                                                    "play-all",
+                                                    "play_arrow-fill",
+                                                    "再生",
+                                                    ButtonStyle::Filled,
+                                                    t,
+                                                )
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.queue.shuffle = false;
+                                                    this.play_tracks(all.clone(), 0, cx);
+                                                })),
+                                            )
+                                            .child(
+                                                button(
+                                                    "shuffle-all",
+                                                    "shuffle",
+                                                    "シャッフル",
+                                                    ButtonStyle::Tonal,
+                                                    t,
+                                                )
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    let start = std::time::UNIX_EPOCH
+                                                        .elapsed()
+                                                        .map_or(0, |d| d.subsec_nanos() as usize)
+                                                        % shuffled.len();
+                                                    this.queue.shuffle = true;
+                                                    this.play_tracks(shuffled.clone(), start, cx);
+                                                })),
+                                            ),
+                                    )
+                                }),
+                        );
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_8()
+                    .child(header)
+                    .child(self.track_list("collection", &c.tracks, cx))
+                    .children(self.shelves(&c.shelves, cx))
+                    .into_any_element()
+            }
+            Content::Library => self.render_library(cx),
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .mt_2()
+            .mr_2()
+            .rounded(px(28.))
+            .bg(t.surface)
+            .child(self.render_top_bar(cx))
+            .child(
+                div()
+                    .id(("page", page.id as usize))
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&page.scroll)
+                    .px_8()
+                    .pt_2()
+                    .pb_8()
+                    .child(body),
+            )
+    }
+
+    fn render_top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let t = &self.theme;
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .px_6()
+            .py_3()
+            .when(self.pages.len() > 1, |el| {
+                el.child(
+                    icon_button("back", "arrow_back", 48., ButtonStyle::Standard, t)
+                        .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .w_full()
+                    .max_w(px(640.))
+                    .h(px(56.))
+                    .px_5()
+                    .rounded(px(28.))
+                    .bg(t.surface_container_high)
+                    .text_size(px(16.))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            window.focus(&this.input.focus_handle(cx), cx);
+                            window.prevent_default();
+                        }),
+                    )
+                    .child(icon("search", 24., t.on_surface_variant))
+                    .child(self.input.clone()),
+            )
+    }
+
+    fn render_error(&self, error: &str, cx: &mut Context<Self>) -> AnyElement {
+        let t = &self.theme;
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_4()
+            .pt(px(96.))
+            .child(icon("error", 48., t.tertiary))
+            .child(headline("読み込めませんでした"))
+            .child(
+                div()
+                    .max_w(px(560.))
+                    .text_color(t.on_surface_variant)
+                    .child(error.to_string()),
+            )
+            .child(
+                button("retry", "repeat", "再試行", ButtonStyle::Tonal, t)
+                    .on_click(cx.listener(|this, _, _, cx| this.load_page(cx))),
+            )
+            .into_any_element()
+    }
+
+    fn render_library(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = &self.theme;
+        let section = |title: &'static str, empty: &'static str, list: &[Track], cx: &mut _| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(headline(title))
+                .map(|el| {
+                    if list.is_empty() {
+                        el.child(div().text_color(t.on_surface_variant).child(empty))
+                    } else {
+                        el.child(self.track_list(title, list, cx))
+                    }
+                })
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_8()
+            .child(section(
+                "お気に入り",
+                "ハートを押した曲がここに表示されます",
+                &self.library.likes,
+                cx,
+            ))
+            .child(section(
+                "最近再生した曲",
+                "まだ再生した曲はありません",
+                &self.library.history,
+                cx,
+            ))
+            .into_any_element()
+    }
+
+    /// M3 Expressiveのセグメントリスト。両端だけ大きく丸める
+    fn track_list(&self, id: &'static str, tracks: &[Track], cx: &mut Context<Self>) -> Div {
+        let shared = std::rc::Rc::new(tracks.to_vec());
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .children(tracks.iter().enumerate().map(|(i, track)| {
+                let all = shared.clone();
+                self.track_row((id, i), track, cx)
+                    .rounded(px(4.))
+                    .when(i == 0, |el| el.rounded_t(px(20.)))
+                    .when(i + 1 == tracks.len(), |el| el.rounded_b(px(20.)))
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.play_tracks(all.to_vec(), i, cx)),
+                    )
+            }))
+    }
+
+    fn track_row(
+        &self,
+        id: (&'static str, usize),
+        track: &Track,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let t = &self.theme;
+        let current = self.queue.current().is_some_and(|c| c.id == track.id);
+        let liked = self.library.is_liked(&track.id);
+        let (bg, fg, sub) = if current {
+            (
+                t.secondary_container,
+                t.on_secondary_container,
+                t.on_secondary_container.opacity(0.8),
+            )
+        } else {
+            (t.surface_container, t.on_surface, t.on_surface_variant)
+        };
+        let group = SharedString::from(format!("{}-{}", id.0, id.1));
+        let album = track.album.clone();
+        let artist = track.artists.iter().find_map(|a| a.id.clone());
+        let (like_track, queue_track) = (track.clone(), track.clone());
+
+        let link =
+            |key: &'static str, text: String, route: Option<Route>, cx: &mut Context<Self>| {
+                div()
+                    .id((key, id.1))
+                    .truncate()
+                    .text_color(sub)
+                    .when_some(route, |el, route| {
+                        el.cursor_pointer()
+                            .hover(|s| s.underline())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.navigate(route.clone(), cx);
+                            }))
+                    })
+                    .child(text)
+            };
+
+        div()
+            .id(group.clone())
+            .group(group.clone())
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_4()
+            .h(px(64.))
+            .px_3()
+            .bg(bg)
+            .text_color(fg)
+            .cursor_pointer()
+            .hover(move |s| {
+                s.bg(if current {
+                    bg
+                } else {
+                    t.surface_container_high
+                })
+            })
+            .child(artwork(&track.thumb, 48., 12., t))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::BOLD)
+                            .child(track.title.clone()),
+                    )
+                    .child(div().flex().child(link(
+                        "artist",
+                        track.artist_names(),
+                        artist.map(|id| Route::Collection(CardKind::Artist, id)),
+                        cx,
+                    ))),
+            )
+            .when_some(album, |el, album| {
+                el.child(div().flex().w(px(180.)).min_w_0().child(link(
+                    "album",
+                    album.name,
+                    album.id.map(|id| Route::Collection(CardKind::Album, id)),
+                    cx,
+                )))
+            })
+            .child(
+                div().invisible().group_hover(group, |s| s.visible()).child(
+                    icon_button(
+                        ("next", id.1),
+                        "playlist_add",
+                        40.,
+                        ButtonStyle::Standard,
+                        t,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.enqueue(queue_track.clone(), cx);
+                    })),
+                ),
+            )
+            .child(
+                icon_button(
+                    ("like", id.1),
+                    if liked { "favorite-fill" } else { "favorite" },
+                    40.,
+                    ButtonStyle::Standard,
+                    t,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.library.toggle_like(&like_track);
+                    cx.notify();
+                })),
+            )
+            .child(
+                div()
+                    .w(px(48.))
+                    .flex_none()
+                    .text_color(sub)
+                    .child(track.duration.map(format_time).unwrap_or_default()),
+            )
+    }
+
+    fn shelves(&self, shelves: &[Shelf], cx: &mut Context<Self>) -> Vec<Div> {
+        shelves
+            .iter()
+            .map(|shelf| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(headline(shelf.title.clone()))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .children(shelf.cards.iter().map(|card| self.card(card, cx))),
+                    )
+            })
+            .collect()
+    }
+
+    fn card(&self, card: &Card, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let t = &self.theme;
+        let route = Route::Collection(card.kind, card.id.clone());
+        let radius = if card.kind == CardKind::Artist {
+            CARD_SIZE / 2.
+        } else {
+            20.
+        };
+        div()
+            .id(SharedString::from(format!("card-{}", card.id)))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .w(px(CARD_SIZE + 16.))
+            .p_2()
+            .rounded(px(28.))
+            .cursor_pointer()
+            .hover(|s| s.bg(t.surface_container_high))
+            .active(|s| s.rounded(px(16.)))
+            .on_click(cx.listener(move |this, _, _, cx| this.navigate(route.clone(), cx)))
+            .child(artwork(&card.thumb, CARD_SIZE, radius, t))
+            .child(
+                div()
+                    .pt_1()
+                    .truncate()
+                    .font_weight(FontWeight::BOLD)
+                    .child(card.title.clone()),
+            )
+            .child(
+                div()
+                    .truncate()
+                    .text_size(px(12.))
+                    .text_color(t.on_surface_variant)
+                    .child(card.subtitle.clone()),
+            )
+    }
+
+    pub(super) fn render_panel(
+        &self,
+        panel: Panel,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let t = &self.theme;
+        // M3 Expressiveのconnected button group
+        let tab = |id: &'static str, label: &'static str, value: Panel, cx: &mut Context<Self>| {
+            let selected = panel == value;
+            let first = value == Panel::Queue;
+            div()
+                .id(id)
+                .flex()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .h(px(40.))
+                .rounded(px(if selected { 20. } else { 8. }))
+                .when(first, |el| el.rounded_l(px(20.)))
+                .when(!first, |el| el.rounded_r(px(20.)))
+                .bg(if selected {
+                    t.primary
+                } else {
+                    t.surface_container_highest
+                })
+                .text_color(if selected {
+                    t.on_primary
+                } else {
+                    t.on_surface_variant
+                })
+                .font_weight(FontWeight::BOLD)
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.panel != Some(value) {
+                        this.toggle_panel(value, cx);
+                    }
+                }))
+                .child(label)
+        };
+        let body = match panel {
+            Panel::Queue => div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .children(
+                    self.queue
+                        .tracks
+                        .iter()
+                        .enumerate()
+                        .map(|(i, track)| self.queue_row(i, track, cx)),
+                )
+                .into_any_element(),
+            Panel::Lyrics => match &self.lyrics {
+                Lyrics::Loading => div()
+                    .flex()
+                    .justify_center()
+                    .pt_8()
+                    .child(loading_indicator("lyrics-loading", 48., t.primary))
+                    .into_any_element(),
+                Lyrics::Ready(text) => div()
+                    .px_2()
+                    .text_size(px(18.))
+                    .line_height(px(32.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(text.clone())
+                    .into_any_element(),
+                Lyrics::Missing => div()
+                    .px_2()
+                    .text_color(t.on_surface_variant)
+                    .child("歌詞はありません")
+                    .into_any_element(),
+            },
+        };
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap_3()
+            .w(px(340.))
+            .mt_2()
+            .mr_2()
+            .p_3()
+            .rounded(px(28.))
+            .bg(t.surface_container)
+            .child(
+                div()
+                    .flex()
+                    .gap(px(2.))
+                    .child(tab("tab-queue", "キュー", Panel::Queue, cx))
+                    .child(tab("tab-lyrics", "歌詞", Panel::Lyrics, cx)),
+            )
+            .child(
+                div()
+                    .id(match panel {
+                        Panel::Queue => "panel-queue",
+                        Panel::Lyrics => "panel-lyrics",
+                    })
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(body),
+            )
+    }
+
+    fn queue_row(
+        &self,
+        i: usize,
+        track: &Track,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let t = &self.theme;
+        let current = i == self.queue.index;
+        let group = SharedString::from(format!("queue-{i}"));
+        div()
+            .id(group.clone())
+            .group(group.clone())
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_3()
+            .p_2()
+            .rounded(px(if current { 20. } else { 8. }))
+            .when(current, |el| {
+                el.bg(t.tertiary_container)
+                    .text_color(t.on_tertiary_container)
+            })
+            .cursor_pointer()
+            .hover(|s| s.opacity(0.85))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.queue.index = i;
+                this.start_current(cx);
+            }))
+            .child(artwork(&track.thumb, 40., 8., t))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::BOLD)
+                            .child(track.title.clone()),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(12.))
+                            .opacity(0.75)
+                            .child(track.artist_names()),
+                    ),
+            )
+            .when(!current, |el| {
+                el.child(div().invisible().group_hover(group, |s| s.visible()).child(
+                    icon_button(("remove", i), "close", 32., ButtonStyle::Standard, t).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.queue.remove(i);
+                            cx.notify();
+                        }),
+                    ),
+                ))
+            })
+    }
+
+    pub(super) fn render_snackbar(&self, message: String) -> impl IntoElement + use<> {
+        let t = &self.theme;
+        div()
+            .absolute()
+            .bottom(px(128.))
+            .left(px(112.))
+            .max_w(px(560.))
+            .px_4()
+            .py_3()
+            .rounded(px(12.))
+            .bg(t.inverse_surface)
+            .text_color(t.inverse_on_surface)
+            .shadow_lg()
+            .child(message)
+    }
+}

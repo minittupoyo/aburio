@@ -1,0 +1,110 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Link {
+    pub id: Option<String>,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Track {
+    pub id: String,
+    pub title: String,
+    pub artists: Vec<Link>,
+    pub album: Option<Link>,
+    pub duration: Option<u32>,
+    pub thumb: String,
+}
+
+impl Track {
+    pub fn artist_names(&self) -> String {
+        let names: Vec<_> = self.artists.iter().map(|a| a.name.as_str()).collect();
+        names.join("、")
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CardKind {
+    Album,
+    Playlist,
+    Artist,
+}
+
+#[derive(Clone, Debug)]
+pub struct Card {
+    pub kind: CardKind,
+    pub id: String,
+    pub title: String,
+    pub subtitle: String,
+    pub thumb: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct Shelf {
+    pub title: String,
+    pub cards: Vec<Card>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Genre {
+    pub id: String,
+    pub name: String,
+    pub color: u32,
+}
+
+/// Googleのサムネイルは指定サイズのURLに書き換える
+pub fn resize_thumb(url: &str, size: u32) -> String {
+    if let Some((base, params)) = url.rsplit_once('=')
+        && let Some(rest) = params.strip_prefix('w')
+        && let Some((_, rest)) = rest.split_once("-h")
+    {
+        let suffix = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+        return format!("{base}=w{size}-h{size}{suffix}");
+    }
+    url.to_string()
+}
+
+pub fn format_count(n: u64) -> String {
+    match n {
+        100_000_000.. => format!("{}億", (n / 10_000_000) as f64 / 10.),
+        10_000.. => format!("{}万", (n / 1_000) as f64 / 10.),
+        _ => n.to_string(),
+    }
+}
+
+pub fn format_time(secs: u32) -> String {
+    let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resizes_google_thumbnails_only() {
+        assert_eq!(
+            resize_thumb("https://x/abc=w60-h60-l90-rj", 544),
+            "https://x/abc=w544-h544-l90-rj"
+        );
+        let ytimg = "https://i.ytimg.com/vi/a/hq.jpg?sqp=x";
+        assert_eq!(resize_thumb(ytimg, 544), ytimg);
+    }
+
+    #[test]
+    fn formats_count() {
+        assert_eq!(format_count(9_999), "9999");
+        assert_eq!(format_count(7_500_000), "750万");
+        assert_eq!(format_count(123_000_000), "1.2億");
+    }
+
+    #[test]
+    fn formats_time() {
+        assert_eq!(format_time(5), "0:05");
+        assert_eq!(format_time(3725), "1:02:05");
+    }
+}

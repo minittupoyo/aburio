@@ -1,0 +1,33 @@
+name: build
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            name: linux-x86_64
+          - os: ubuntu-22.04-arm
+            name: linux-aarch64
+          - os: windows-latest
+            name: windows-x86_64
+          - os: macos-latest
+            name: macos-aarch64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: sudo sh packaging/linux-deps.sh
+      - run: cargo test --locked --release
+      - run: cargo build --locked --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aburio-${{ matrix.name }}
+          path: |
+            target/release/aburio
+            target/release/aburio.exe

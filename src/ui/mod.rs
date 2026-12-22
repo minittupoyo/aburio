@@ -1,0 +1,524 @@
+//! アプリの状態と操作
+
+mod components;
+mod pages;
+mod player_bar;
+
+use std::{cell::Cell, rc::Rc, time::Duration};
+
+use gpui::{
+    App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable, Font, FontFallbacks,
+    KeyDownEvent, Pixels, ScrollHandle, Task, Window, div, font, prelude::*, px,
+};
+
+use crate::{
+    api::{Api, Collection, Explore, Home, SearchResults},
+    input::{Submitted, TextInput},
+    library::Library,
+    model::{CardKind, Shelf, Track},
+    net,
+    player::{self, Player},
+    queue::Queue,
+    theme::{self, DEFAULT_SEED, Theme},
+    tools,
+};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Route {
+    Home,
+    Explore,
+    Library,
+    Search(String),
+    Genre(String, String),
+    Collection(CardKind, String),
+}
+
+pub enum Content {
+    Loading,
+    Error(String),
+    Home(Home),
+    Explore(Explore),
+    Library,
+    Search(SearchResults),
+    Genre(Vec<Shelf>),
+    Collection(Box<Collection>),
+}
+
+pub struct Page {
+    id: u64,
+    pub route: Route,
+    pub content: Content,
+    pub scroll: ScrollHandle,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Panel {
+    Queue,
+    Lyrics,
+}
+
+pub enum Lyrics {
+    Loading,
+    Ready(String),
+    Missing,
+}
+
+pub struct Root {
+    api: Api,
+    pub theme: Theme,
+    pub focus: FocusHandle,
+    pub input: Entity<TextInput>,
+    pub pages: Vec<Page>,
+    pub queue: Queue,
+    pub library: Library,
+    player: Player,
+    pub panel: Option<Panel>,
+    pub lyrics: Lyrics,
+    lyrics_id: String,
+    pub position: f64,
+    pub duration: f64,
+    /// ドラッグ中のシーク位置(0..1)
+    pub seeking: Option<f32>,
+    pub resolving: bool,
+    pub muted: bool,
+    pub phase: f32,
+    pub message: Option<String>,
+    pub progress_bounds: Rc<Cell<Bounds<Pixels>>>,
+    pub volume_bounds: Rc<Cell<Bounds<Pixels>>>,
+    failures: usize,
+    next_page_id: u64,
+    load_task: Task<()>,
+    radio_task: Task<()>,
+    lyrics_task: Task<()>,
+    color_task: Task<()>,
+    message_task: Task<()>,
+}
+
+impl Focusable for Root {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Root {
+    pub fn new(api: Api, cx: &mut Context<Self>) -> Self {
+        let input = cx.new(|cx| TextInput::new("曲、アーティスト、アルバムを検索", cx));
+        cx.subscribe(&input, |this, _, event: &Submitted, cx| {
+            this.navigate(Route::Search(event.0.clone()), cx);
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(33))
+                    .await;
+                if this.update(cx, |this, cx| this.tick(cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        let library = Library::load();
+        let mut player = Player::new();
+        player.set_volume(library.volume);
+        // 初回再生を待たせないように先に導入しておく
+        cx.spawn(async move |this, cx| {
+            if let Err(e) = tools::ensure(false).await {
+                let _ = this.update(cx, |this, cx| this.notify_message(format!("{e:#}"), cx));
+            }
+        })
+        .detach();
+        let mut this = Self {
+            api,
+            theme: Theme::from_seed(DEFAULT_SEED),
+            focus: cx.focus_handle(),
+            input,
+            pages: Vec::new(),
+            queue: Queue::default(),
+            library,
+            player,
+            panel: None,
+            lyrics: Lyrics::Missing,
+            lyrics_id: String::new(),
+            position: 0.,
+            duration: 0.,
+            seeking: None,
+            resolving: false,
+            muted: false,
+            phase: 0.,
+            message: None,
+            progress_bounds: Default::default(),
+            volume_bounds: Default::default(),
+            failures: 0,
+            next_page_id: 0,
+            load_task: Task::ready(()),
+            radio_task: Task::ready(()),
+            lyrics_task: Task::ready(()),
+            color_task: Task::ready(()),
+            message_task: Task::ready(()),
+        };
+        this.show_root(Route::Home, cx);
+        this
+    }
+
+    pub fn page(&self) -> &Page {
+        self.pages.last().expect("常に1ページ以上ある")
+    }
+
+    /// ナビゲーションレールからの移動は履歴を消す
+    pub fn show_root(&mut self, route: Route, cx: &mut Context<Self>) {
+        self.pages.clear();
+        self.navigate(route, cx);
+    }
+
+    pub fn navigate(&mut self, route: Route, cx: &mut Context<Self>) {
+        if self.pages.last().is_some_and(|p| p.route == route) {
+            return;
+        }
+        self.next_page_id += 1;
+        self.pages.push(Page {
+            id: self.next_page_id,
+            route,
+            content: Content::Loading,
+            scroll: ScrollHandle::new(),
+        });
+        self.load_page(cx);
+    }
+
+    pub fn back(&mut self, cx: &mut Context<Self>) {
+        if self.pages.len() > 1 {
+            self.pages.pop();
+            cx.notify();
+        }
+    }
+
+    pub fn load_page(&mut self, cx: &mut Context<Self>) {
+        let Some(page) = self.pages.last_mut() else {
+            return;
+        };
+        let (id, route) = (page.id, page.route.clone());
+        page.content = Content::Loading;
+        if route == Route::Library {
+            page.content = Content::Library;
+            cx.notify();
+            return;
+        }
+        let api = self.api.clone();
+        let seed = self.library.history.first().map(|t| t.id.clone());
+        cx.spawn(async move |this, cx| {
+            let content = match route {
+                Route::Home => api.home(seed).await.map(Content::Home),
+                Route::Explore => api.explore().await.map(Content::Explore),
+                Route::Search(q) => api.search(q).await.map(Content::Search),
+                Route::Genre(id, _) => api.genre(id).await.map(Content::Genre),
+                Route::Collection(kind, id) => api
+                    .collection(kind, id)
+                    .await
+                    .map(|c| Content::Collection(Box::new(c))),
+                Route::Library => Ok(Content::Library),
+            };
+            let content = content.unwrap_or_else(|e| Content::Error(format!("{e:#}")));
+            let _ = this.update(cx, |this, cx| {
+                if let Some(page) = this.pages.iter_mut().find(|p| p.id == id) {
+                    page.content = content;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn notify_message(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
+        self.message = Some(message.into());
+        self.message_task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(6)).await;
+            let _ = this.update(cx, |this, cx| {
+                this.message = None;
+                cx.notify();
+            });
+        });
+        cx.notify();
+    }
+
+    pub fn play_tracks(&mut self, tracks: Vec<Track>, index: usize, cx: &mut Context<Self>) {
+        self.failures = 0;
+        self.queue.replace(tracks, index);
+        self.radio_task = Task::ready(());
+        self.start_current(cx);
+    }
+
+    /// 再生中でなければそのまま再生する
+    pub fn enqueue(&mut self, track: Track, cx: &mut Context<Self>) {
+        if self.queue.tracks.is_empty() {
+            self.play_tracks(vec![track], 0, cx);
+        } else {
+            self.queue.play_next(track);
+            self.notify_message("次に再生します", cx);
+        }
+    }
+
+    pub fn start_current(&mut self, cx: &mut Context<Self>) {
+        let Some(track) = self.queue.current().cloned() else {
+            return;
+        };
+        self.player.stop();
+        self.position = 0.;
+        self.duration = track.duration.map_or(0., f64::from);
+        self.seeking = None;
+        self.resolving = true;
+        let id = track.id.clone();
+        self.load_task = cx.spawn(async move |this, cx| {
+            let data = player::fetch(id).await;
+            let _ = this.update(cx, |this, cx| {
+                this.resolving = false;
+                let result = data.and_then(|data| this.player.load(data));
+                match result {
+                    Ok(()) => {
+                        if let Some(track) = this.queue.current().cloned() {
+                            this.library.record(&track);
+                        }
+                    }
+                    Err(e) => this.playback_failed(format!("{e:#}"), cx),
+                }
+                cx.notify();
+            });
+        });
+        self.update_color(&track, cx);
+        self.load_lyrics(cx);
+        self.extend_queue(cx);
+        cx.notify();
+    }
+
+    fn playback_failed(&mut self, error: String, cx: &mut Context<Self>) {
+        self.notify_message(format!("再生できません: {error}"), cx);
+        self.failures += 1;
+        // 連続で失敗する場合は飛ばし続けない
+        if self.failures < 3 && self.queue.advance(false) {
+            self.start_current(cx);
+        }
+    }
+
+    /// キューの残りが少なければラジオで補充する
+    fn extend_queue(&mut self, cx: &mut Context<Self>) {
+        if self.queue.tracks.len() > self.queue.index + 2 {
+            return;
+        }
+        let Some(id) = self.queue.current().map(|t| t.id.clone()) else {
+            return;
+        };
+        let api = self.api.clone();
+        self.radio_task = cx.spawn(async move |this, cx| {
+            let tracks = api.radio(id).await;
+            let _ = this.update(cx, |this, cx| {
+                match tracks {
+                    Ok(tracks) => this.queue.append(tracks),
+                    Err(e) => this.notify_message(format!("ラジオを取得できません: {e:#}"), cx),
+                }
+                cx.notify();
+            });
+        });
+    }
+
+    fn update_color(&mut self, track: &Track, cx: &mut Context<Self>) {
+        let url = crate::model::resize_thumb(&track.thumb, 120);
+        if url.is_empty() {
+            return;
+        }
+        self.color_task = cx.spawn(async move |this, cx| {
+            let seed = net::run(async move {
+                let bytes = reqwest::get(url).await?.error_for_status()?.bytes().await?;
+                Ok(theme::seed_from_image(&bytes))
+            })
+            .await;
+            if let Ok(Some(seed)) = seed {
+                let _ = this.update(cx, |this, cx| {
+                    this.theme = Theme::from_seed(seed);
+                    cx.notify();
+                });
+            }
+        });
+    }
+
+    pub fn toggle_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
+        self.panel = (self.panel != Some(panel)).then_some(panel);
+        self.load_lyrics(cx);
+        cx.notify();
+    }
+
+    pub fn load_lyrics(&mut self, cx: &mut Context<Self>) {
+        let id = self
+            .queue
+            .current()
+            .map(|t| t.id.clone())
+            .unwrap_or_default();
+        if self.panel != Some(Panel::Lyrics) || id == self.lyrics_id {
+            return;
+        }
+        self.lyrics_id = id.clone();
+        if id.is_empty() {
+            self.lyrics = Lyrics::Missing;
+            return;
+        }
+        self.lyrics = Lyrics::Loading;
+        let api = self.api.clone();
+        self.lyrics_task = cx.spawn(async move |this, cx| {
+            let result = api.lyrics(id).await;
+            let _ = this.update(cx, |this, cx| {
+                this.lyrics = match result {
+                    Ok(Some(text)) => Lyrics::Ready(text),
+                    Ok(None) => Lyrics::Missing,
+                    Err(e) => {
+                        this.lyrics_id.clear();
+                        this.notify_message(format!("歌詞を取得できません: {e:#}"), cx);
+                        Lyrics::Missing
+                    }
+                };
+                cx.notify();
+            });
+        });
+    }
+
+    pub fn is_playing(&self) -> bool {
+        self.player.playing
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.resolving
+    }
+
+    pub fn toggle_play(&mut self, cx: &mut Context<Self>) {
+        if self.resolving {
+            return;
+        }
+        if self.player.loaded() {
+            self.player.set_playing(!self.player.playing);
+        } else {
+            // 再生終了後やエラー後は読み込み直す
+            self.start_current(cx);
+        }
+        cx.notify();
+    }
+
+    pub fn next(&mut self, cx: &mut Context<Self>) {
+        self.failures = 0;
+        if self.queue.advance(false) {
+            self.start_current(cx);
+        }
+    }
+
+    pub fn previous(&mut self, cx: &mut Context<Self>) {
+        self.failures = 0;
+        if self.position > 3. || !self.queue.back() {
+            self.seek_to(0., cx);
+        } else {
+            self.start_current(cx);
+        }
+    }
+
+    pub fn seek_to(&mut self, secs: f64, cx: &mut Context<Self>) {
+        if self.player.loaded() {
+            self.player.seek(secs);
+            self.position = secs;
+            cx.notify();
+        }
+    }
+
+    pub fn set_volume(&mut self, volume: f32, cx: &mut Context<Self>) {
+        self.library.volume = volume.clamp(0., 1.);
+        self.muted = false;
+        self.player.set_volume(self.library.volume);
+        cx.notify();
+    }
+
+    pub fn toggle_mute(&mut self, cx: &mut Context<Self>) {
+        self.muted = !self.muted;
+        self.player
+            .set_volume(if self.muted { 0. } else { self.library.volume });
+        cx.notify();
+    }
+
+    fn tick(&mut self, cx: &mut Context<Self>) {
+        if self.player.take_ended() {
+            self.position = 0.;
+            if self.queue.advance(true) {
+                self.start_current(cx);
+            }
+            cx.notify();
+        }
+        if !self.player.loaded() {
+            return;
+        }
+        if self.player.playing {
+            self.failures = 0;
+            self.phase = (self.phase + 0.18) % std::f32::consts::TAU;
+            cx.notify();
+        }
+        if let Some(position) = self.player.position() {
+            self.position = position;
+        }
+        if let Some(duration) = self.player.duration() {
+            self.duration = duration;
+        }
+    }
+
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let key = event.keystroke.key.as_str();
+        let ctrl = event.keystroke.modifiers.control || event.keystroke.modifiers.platform;
+        let input = self.input.focus_handle(cx);
+        if input.is_focused(window) {
+            if key == "escape" {
+                window.focus(&self.focus, cx);
+            }
+            return;
+        }
+        match key {
+            "space" => self.toggle_play(cx),
+            "right" if ctrl => self.next(cx),
+            "left" if ctrl => self.previous(cx),
+            "right" => self.seek_to(self.position + 5., cx),
+            "left" => self.seek_to((self.position - 5.).max(0.), cx),
+            "escape" => self.back(cx),
+            "/" => window.focus(&input, cx),
+            "f" if ctrl => window.focus(&input, cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+}
+
+impl Render for Root {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = &self.theme;
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(t.surface_container_low)
+            .text_color(t.on_surface)
+            .text_size(px(14.))
+            // 日本語はNoto Sans JPで描画する
+            .font(Font {
+                fallbacks: Some(FontFallbacks::from_fonts(vec!["Noto Sans JP".into()])),
+                ..font("Google Sans Flex")
+            })
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.render_rail(cx))
+                    .child(self.render_content(cx))
+                    .when_some(self.panel, |el, panel| {
+                        el.child(self.render_panel(panel, cx))
+                    }),
+            )
+            .child(self.render_player_bar(cx))
+            .when_some(self.message.clone(), |el, message| {
+                el.child(self.render_snackbar(message))
+            })
+    }
+}

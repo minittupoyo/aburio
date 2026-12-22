@@ -1,0 +1,25 @@
+[package]
+name = "aburio"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+dirs = "7.0.0"
+futures = "0.3.34"
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+material-colors = { version = "0.5.0", features = ["quantize"] }
+reqwest = "0.13"
+rodio = { version = "0.23", default-features = false, features = ["playback", "mp4"] }
+rustypipe = { version = "0.11.4", default-features = false, features = ["rustls-tls-native-roots"] }
+serde = "1.0.230"
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "process", "time"] }
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
+
+[profile.release]
+strip = true
+lto = "thin"
