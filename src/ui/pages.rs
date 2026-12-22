@@ -389,6 +389,10 @@ impl Root {
         cx: &mut Context<Self>,
     ) -> Div {
         let shared = std::rc::Rc::new(tracks.to_vec());
+        let in_order = matches!(
+            self.page().route,
+            Route::Collection(..) | Route::Playlist(_)
+        );
         div()
             .flex()
             .flex_col()
@@ -402,9 +406,14 @@ impl Root {
                     .rounded(px(4.))
                     .when(i == 0, |el| el.rounded_t(px(20.)))
                     .when(i + 1 == tracks.len(), |el| el.rounded_b(px(20.)))
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.play_tracks(all.to_vec(), i, cx)),
-                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if in_order {
+                            this.play_tracks(all.to_vec(), i, cx);
+                        } else {
+                            // 1曲だけのキューはその曲のラジオで補充される
+                            this.play_tracks(vec![all[i].clone()], 0, cx);
+                        }
+                    }))
             }))
     }
 
