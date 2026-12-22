@@ -30,6 +30,7 @@ use crate::{
     net,
     player::{self, Player},
     queue::Queue,
+    quick,
     theme::{self, DEFAULT_SEED, Theme},
     tools,
 };
@@ -272,10 +273,10 @@ impl Root {
             return;
         }
         let api = self.api.clone();
-        let seed = self.library.history.first().map(|t| t.id.clone());
+        let seeds = quick::seeds(&self.library.history, &self.library.likes);
         cx.spawn(async move |this, cx| {
             let content = match route {
-                Route::Home => api.home(seed).await.map(Content::Home),
+                Route::Home => api.home(seeds).await.map(Content::Home),
                 Route::Explore => api.explore().await.map(Content::Explore),
                 Route::Search(q) => api.search(q).await.map(Content::Search),
                 Route::Genre(id, _) => api.genre(id).await.map(Content::Genre),

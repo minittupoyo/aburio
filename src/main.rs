@@ -11,6 +11,7 @@ mod model;
 mod net;
 mod player;
 mod queue;
+mod quick;
 mod theme;
 mod tools;
 mod ui;

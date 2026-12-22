@@ -1,4 +1,5 @@
 use anyhow::Result;
+use futures::future::join_all;
 use rustypipe::{
     client::{RustyPipe, RustyPipeQuery},
     model::{AlbumItem, ArtistItem, MusicPlaylistItem, Thumbnail, TrackItem},
@@ -7,7 +8,7 @@ use rustypipe::{
 
 use crate::{
     model::{Card, CardKind, Genre, Link, Shelf, Track, format_count, resize_thumb},
-    net,
+    net, quick,
 };
 
 const MAX_TRACKS: usize = 500;
@@ -129,23 +130,20 @@ impl Api {
         self.0.query()
     }
 
-    /// `seed`は直近に再生した曲。あればクイックピックを作る
-    pub async fn home(self, seed: Option<String>) -> Result<Home> {
+    /// `seeds`はクイックピックの起点にする曲
+    pub async fn home(self, seeds: Vec<String>) -> Result<Home> {
         net::run(async move {
             let q = self.q();
-            let quick = async {
-                match seed {
-                    Some(id) => q.music_radio_track(id).await.map(|p| p.items).ok(),
-                    None => None,
-                }
-            };
-            let (charts, albums, quick) = tokio::join!(
+            // 取得に失敗したラジオは除いて混ぜる
+            let radios = join_all(seeds.iter().map(|id| q.music_radio_track(id)));
+            let (charts, albums, radios) = tokio::join!(
                 q.music_charts(Some(Country::Jp)),
                 q.music_new_albums(),
-                quick
+                radios
             );
             let charts = charts?;
-            let mut quick = tracks(quick.unwrap_or_default());
+            let radios = radios.into_iter().flatten().map(|p| tracks(p.items));
+            let mut quick = quick::mix(radios.collect(), &seeds);
             if quick.is_empty()
                 && let Some(p) = charts.playlists.first()
             {
