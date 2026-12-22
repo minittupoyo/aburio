@@ -4,6 +4,10 @@ on:
   push:
   pull_request:
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     strategy:
@@ -16,8 +20,6 @@ jobs:
             name: linux-aarch64
           - os: windows-latest
             name: windows-x86_64
-          - os: macos-latest
-            name: macos-aarch64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -32,6 +34,24 @@ jobs:
           path: |
             target/release/aburio
             target/release/aburio.exe
+            LICENSE
+            THIRD_PARTY.md
+            assets/LICENSE-material-symbols
+            assets/fonts/LICENSE-*
+
+  build-macos:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked --release
+      - run: cargo build --locked --release --target aarch64-apple-darwin
+      - uses: actions/upload-artifact@v7
+        with:
+          name: aburio-macos-aarch64
+          path: |
+            target/aarch64-apple-darwin/release/aburio
             LICENSE
             THIRD_PARTY.md
             assets/LICENSE-material-symbols
