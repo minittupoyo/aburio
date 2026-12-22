@@ -20,12 +20,13 @@ jobs:
             name: macos-aarch64
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - if: runner.os == 'Linux'
         run: sudo sh packaging/linux-deps.sh
+      - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked --release
       - run: cargo build --locked --release
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: aburio-${{ matrix.name }}
           path: |
