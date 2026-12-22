@@ -91,6 +91,16 @@ impl TextInput {
         }
     }
 
+    pub fn text(&self) -> &str {
+        &self.content
+    }
+
+    /// カーソルは末尾に置く
+    pub fn set_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.clear(window, cx);
+        self.replace_text_in_range(None, text, window, cx);
+    }
+
     pub fn is_empty(&self) -> bool {
         self.content.is_empty()
     }

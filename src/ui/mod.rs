@@ -3,6 +3,7 @@
 mod components;
 mod pages;
 mod player_bar;
+mod playlist;
 
 use std::{
     cell::Cell,
@@ -41,6 +42,7 @@ pub enum Route {
     Search(String),
     Genre(String, String),
     Collection(CardKind, String),
+    Playlist(u64),
 }
 
 pub enum Content {
@@ -52,6 +54,7 @@ pub enum Content {
     Search(SearchResults),
     Genre(Vec<Shelf>),
     Collection(Box<Collection>),
+    Playlist(u64),
 }
 
 pub struct Page {
@@ -78,6 +81,9 @@ pub struct Root {
     pub theme: Theme,
     pub focus: FocusHandle,
     pub input: Entity<TextInput>,
+    /// プレイリスト名の入力欄
+    name_input: Entity<TextInput>,
+    dialog: Option<playlist::Dialog>,
     pub pages: Vec<Page>,
     pub queue: Queue,
     pub library: Library,
@@ -143,6 +149,15 @@ impl Root {
             this.navigate(Route::Search(event.0.clone()), cx);
         })
         .detach();
+        let name_input = cx.new(|cx| TextInput::new("新しいプレイリストの名前", cx));
+        cx.subscribe_in(
+            &name_input,
+            window,
+            |this, _, event: &Submitted, window, cx| {
+                this.submit_name(event.0.clone(), window, cx);
+            },
+        )
+        .detach();
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
@@ -170,6 +185,8 @@ impl Root {
             theme: Theme::from_seed(DEFAULT_SEED),
             focus: cx.focus_handle(),
             input,
+            name_input,
+            dialog: None,
             pages: Vec::new(),
             queue: Queue::default(),
             library,
@@ -243,8 +260,14 @@ impl Root {
         };
         let (id, route) = (page.id, page.route.clone());
         page.content = Content::Loading;
-        if route == Route::Library {
-            page.content = Content::Library;
+        // ローカルのページは通信しない
+        let local = match route {
+            Route::Library => Some(Content::Library),
+            Route::Playlist(id) => Some(Content::Playlist(id)),
+            _ => None,
+        };
+        if let Some(content) = local {
+            page.content = content;
             cx.notify();
             return;
         }
@@ -260,7 +283,7 @@ impl Root {
                     .collection(kind, id)
                     .await
                     .map(|c| Content::Collection(Box::new(c))),
-                Route::Library => Ok(Content::Library),
+                Route::Library | Route::Playlist(_) => unreachable!(),
             };
             let content = content.unwrap_or_else(|e| Content::Error(format!("{e:#}")));
             let _ = this.update(cx, |this, cx| {
@@ -650,6 +673,12 @@ impl Root {
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
         let ctrl = event.keystroke.modifiers.control || event.keystroke.modifiers.platform;
+        if self.dialog.is_some() {
+            if key == "escape" {
+                self.close_dialog(window, cx);
+            }
+            return;
+        }
         let input = self.input.focus_handle(cx);
         if input.is_focused(window) {
             if key == "escape" {
@@ -702,6 +731,7 @@ impl Render for Root {
                     }),
             )
             .child(self.render_player_bar(cx))
+            .when_some(self.render_dialog(cx), |el, dialog| el.child(dialog))
             .when_some(self.message.clone(), |el, message| {
                 el.child(self.render_snackbar(message))
             })

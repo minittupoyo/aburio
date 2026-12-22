@@ -41,7 +41,7 @@ OSの「再生中」表示とメディアキーに対応する(LinuxはMPRIS、W
 
 ## 制限
 
-- ログインには未対応。お気に入りと再生履歴は`~/.local/share/aburio/library.json`に保存する
+- ログインには未対応。プレイリストはこのアプリ内にのみ作成され、YouTube Musicとは同期しない。プレイリスト、お気に入り、再生履歴は`~/.local/share/aburio/library.json`に保存する
 - 非公式APIを使うため、YouTube側の変更で動かなくなることがある
 
 ## ライセンス

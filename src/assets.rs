@@ -40,6 +40,10 @@ icons!(
     "queue_music",
     "lyrics",
     "playlist_add",
+    "playlist_play",
+    "add",
+    "delete",
+    "edit",
     "music_note",
     "error",
 );

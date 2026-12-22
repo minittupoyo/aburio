@@ -7,11 +7,40 @@ use crate::model::Track;
 const HISTORY_LIMIT: usize = 100;
 
 #[derive(Serialize, Deserialize)]
+pub struct Playlist {
+    pub id: u64,
+    pub name: String,
+    pub tracks: Vec<Track>,
+}
+
+impl Playlist {
+    /// 追加済みの場合はfalse
+    pub fn add(&mut self, track: Track) -> bool {
+        if self.tracks.iter().any(|t| t.id == track.id) {
+            return false;
+        }
+        self.tracks.push(track);
+        true
+    }
+
+    /// `from`の曲を`to`の位置へ移す
+    pub fn move_track(&mut self, from: usize, to: usize) -> bool {
+        if from == to || from >= self.tracks.len() || to >= self.tracks.len() {
+            return false;
+        }
+        let track = self.tracks.remove(from);
+        self.tracks.insert(to, track);
+        true
+    }
+}
+
+#[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Library {
     pub likes: Vec<Track>,
     pub history: Vec<Track>,
     pub volume: f32,
+    pub playlists: Vec<Playlist>,
 }
 
 impl Default for Library {
@@ -20,6 +49,7 @@ impl Default for Library {
             likes: Vec::new(),
             history: Vec::new(),
             volume: 0.8,
+            playlists: Vec::new(),
         }
     }
 }
@@ -68,10 +98,72 @@ impl Library {
         self.save();
     }
 
+    pub fn playlist(&self, id: u64) -> Option<&Playlist> {
+        self.playlists.iter().find(|p| p.id == id)
+    }
+
+    pub fn playlist_mut(&mut self, id: u64) -> Option<&mut Playlist> {
+        self.playlists.iter_mut().find(|p| p.id == id)
+    }
+
+    pub fn create_playlist(&mut self, name: String) -> &mut Playlist {
+        let id = self.playlists.iter().map(|p| p.id).max().unwrap_or(0) + 1;
+        self.playlists.push(Playlist {
+            id,
+            name,
+            tracks: Vec::new(),
+        });
+        self.playlists.last_mut().unwrap()
+    }
+
     pub fn record(&mut self, track: &Track) {
         self.history.retain(|t| t.id != track.id);
         self.history.insert(0, track.clone());
         self.history.truncate(HISTORY_LIMIT);
         self.save();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn creates_playlists_and_skips_duplicates() {
+        let mut library = Library::default();
+        let track = Track {
+            id: "a".into(),
+            ..Default::default()
+        };
+        assert_eq!(library.create_playlist("1".into()).id, 1);
+        let second = library.create_playlist("2".into());
+        assert_eq!(second.id, 2);
+        assert!(second.add(track.clone()));
+        assert!(!second.add(track));
+        assert_eq!(library.playlist(2).unwrap().tracks.len(), 1);
+    }
+
+    #[test]
+    fn moves_tracks() {
+        let mut library = Library::default();
+        let playlist = library.create_playlist("1".into());
+        for id in ["a", "b", "c"] {
+            playlist.add(Track {
+                id: id.into(),
+                ..Default::default()
+            });
+        }
+        let ids = |p: &Playlist| p.tracks.iter().map(|t| t.id.clone()).collect::<String>();
+        assert!(playlist.move_track(0, 2));
+        assert_eq!(ids(playlist), "bca");
+        assert!(playlist.move_track(2, 0));
+        assert_eq!(ids(playlist), "abc");
+        assert!(!playlist.move_track(0, 3));
+    }
+
+    #[test]
+    fn loads_library_without_playlists() {
+        let library: Library = serde_json::from_str(r#"{"volume":0.5}"#).unwrap();
+        assert!(library.playlists.is_empty());
     }
 }
