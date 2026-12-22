@@ -222,17 +222,14 @@ impl Root {
     ) -> impl IntoElement + use<> {
         let t = &self.theme;
         let route = Route::Playlist(playlist.id);
-        div()
-            .id(("playlist-card", playlist.id as usize))
+        pressable(("playlist-card", playlist.id as usize), 28., 16.)
             .flex()
             .flex_col()
             .gap_1()
             .w(px(CARD_SIZE + 16.))
             .p_2()
-            .rounded(px(28.))
             .cursor_pointer()
             .hover(|s| s.bg(t.surface_container_high))
-            .active(|s| s.rounded(px(16.)))
             .on_click(cx.listener(move |this, _, _, cx| this.navigate(route.clone(), cx)))
             .child(artwork(&cover(playlist), CARD_SIZE, 20., t))
             .child(

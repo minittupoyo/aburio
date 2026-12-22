@@ -124,18 +124,15 @@ impl Root {
                         .child(div().flex().flex_wrap().gap_2().children(
                             explore.genres.iter().map(|genre| {
                                 let route = Route::Genre(genre.id.clone(), genre.name.clone());
-                                div()
-                                    .id(SharedString::from(genre.id.clone()))
+                                pressable(SharedString::from(genre.id.clone()), 20., 8.)
                                     .flex()
                                     .items_center()
                                     .gap_2()
                                     .h(px(40.))
                                     .px_4()
-                                    .rounded(px(20.))
                                     .bg(t.surface_container_high)
                                     .cursor_pointer()
                                     .hover(|s| s.bg(t.surface_container_highest))
-                                    .active(|s| s.rounded(px(8.)))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.navigate(route.clone(), cx)
                                     }))
@@ -589,17 +586,14 @@ impl Root {
         } else {
             20.
         };
-        div()
-            .id(SharedString::from(format!("card-{}", card.id)))
+        pressable(SharedString::from(format!("card-{}", card.id)), 28., 16.)
             .flex()
             .flex_col()
             .gap_1()
             .w(px(CARD_SIZE + 16.))
             .p_2()
-            .rounded(px(28.))
             .cursor_pointer()
             .hover(|s| s.bg(t.surface_container_high))
-            .active(|s| s.rounded(px(16.)))
             .on_click(cx.listener(move |this, _, _, cx| this.navigate(route.clone(), cx)))
             .child(artwork(&card.thumb, CARD_SIZE, radius, t))
             .child(

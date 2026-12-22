@@ -84,5 +84,10 @@ pub fn spatial_default() -> SpringConfig {
 }
 
 pub fn spatial_fast() -> SpringConfig {
-    spring(800.0, 0.6)
+    spring(500.0, 0.8)
+}
+
+/// 押下の変形は弾ませない
+pub fn press() -> SpringConfig {
+    spring(600.0, 1.0)
 }

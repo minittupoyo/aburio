@@ -3,9 +3,10 @@
 use std::{f32::consts::TAU, sync::Arc, time::Duration};
 
 use gpui::{
-    Animation, AnimationExt, App, Bounds, Div, ElementId, FontFeatures, FontWeight, Hsla, LineCap,
-    LineJoin, ObjectFit, PathBuilder, PathStyle, Pixels, SharedString, Stateful, StrokeOptions,
-    Svg, Window, canvas, div, fill, img, point, prelude::*, px, sampled_easing, size, svg,
+    Animation, AnimationExt, AnyElement, App, Bounds, Div, ElementId, FontFeatures, FontWeight,
+    Hsla, Interactivity, LineCap, LineJoin, MouseButton, ObjectFit, PathBuilder, PathStyle, Pixels,
+    SharedString, SpringAnimation, Stateful, StrokeOptions, StyleRefinement, Svg, Window, canvas,
+    div, fill, img, point, prelude::*, px, sampled_easing, size, svg,
 };
 
 use crate::theme::{self, Theme};
@@ -25,14 +26,81 @@ pub enum ButtonStyle {
     Filled,
 }
 
-/// 押下中は角丸が縮む(shape morph)
+/// 押下中は角丸がなめらかに縮む(shape morph)
+#[derive(IntoElement)]
+pub struct Pressable {
+    id: ElementId,
+    base: Stateful<Div>,
+    radius: f32,
+    pressed_radius: f32,
+}
+
+pub fn pressable(id: impl Into<ElementId>, radius: f32, pressed_radius: f32) -> Pressable {
+    let id = id.into();
+    Pressable {
+        base: div().id(id.clone()),
+        id,
+        radius,
+        pressed_radius,
+    }
+}
+
+impl Styled for Pressable {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.base.style()
+    }
+}
+
+impl ParentElement for Pressable {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.base.extend(elements);
+    }
+}
+
+impl InteractiveElement for Pressable {
+    fn interactivity(&mut self) -> &mut Interactivity {
+        self.base.interactivity()
+    }
+}
+
+impl StatefulInteractiveElement for Pressable {}
+
+impl RenderOnce for Pressable {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = window.use_keyed_state(self.id.clone(), cx, |_, _| false);
+        let pressed = *state.read(cx);
+        let set = move |value: bool| {
+            let state = state.clone();
+            move |cx: &mut App| {
+                state.update(cx, |pressed, cx| {
+                    if *pressed != value {
+                        *pressed = value;
+                        cx.notify();
+                    }
+                })
+            }
+        };
+        let (down, up, up_out) = (set(true), set(false), set(false));
+        let (from, to) = (self.radius, self.pressed_radius);
+        self.base
+            .on_mouse_down(MouseButton::Left, move |_, _, cx| down(cx))
+            .on_mouse_up(MouseButton::Left, move |_, _, cx| up(cx))
+            .on_mouse_up_out(MouseButton::Left, move |_, _, cx| up_out(cx))
+            .with_spring(
+                (self.id, "press"),
+                SpringAnimation::new(theme::press()).to(if pressed { 1. } else { 0. }),
+                move |el, v: f32| el.rounded(px(from + (to - from) * v)),
+            )
+    }
+}
+
 pub fn icon_button(
     id: impl Into<ElementId>,
     name: &str,
     size: f32,
     style: ButtonStyle,
     t: &Theme,
-) -> Stateful<Div> {
+) -> Pressable {
     let (bg, fg) = match style {
         ButtonStyle::Standard => (gpui::transparent_black(), t.on_surface_variant),
         ButtonStyle::Tonal => (t.secondary_container, t.on_secondary_container),
@@ -43,18 +111,15 @@ pub fn icon_button(
     } else {
         bg.opacity(0.88)
     };
-    div()
-        .id(id)
+    pressable(id, size / 2., size / 4.)
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
         .size(px(size))
-        .rounded(px(size / 2.))
         .bg(bg)
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
-        .active(move |s| s.rounded(px(size / 4.)))
         .child(icon(name, size * 0.55, fg))
 }
 
@@ -64,26 +129,23 @@ pub fn button(
     label: impl Into<SharedString>,
     style: ButtonStyle,
     t: &Theme,
-) -> Stateful<Div> {
+) -> Pressable {
     let (bg, fg) = match style {
         ButtonStyle::Filled => (t.primary, t.on_primary),
         _ => (t.secondary_container, t.on_secondary_container),
     };
-    div()
-        .id(id)
+    pressable(id, 28., 16.)
         .flex()
         .flex_none()
         .items_center()
         .gap_2()
         .h(px(56.))
         .px_6()
-        .rounded(px(28.))
         .bg(bg)
         .text_color(fg)
         .font_weight(FontWeight::BOLD)
         .cursor_pointer()
         .hover(move |s| s.bg(bg.opacity(0.88)))
-        .active(|s| s.rounded(px(16.)))
         .child(icon(icon_name, 24., fg))
         .child(label.into())
 }
