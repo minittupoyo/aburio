@@ -4,7 +4,7 @@ use std::{cell::Cell, rc::Rc};
 
 use gpui::{
     AnimationExt, Bounds, Context, Empty, FontWeight, MouseButton, MouseDownEvent, MouseUpEvent,
-    Pixels, Point, SpringAnimation, canvas, div, prelude::*, px,
+    Pixels, Point, SharedString, SpringAnimation, canvas, div, prelude::*, px,
 };
 
 use super::{Panel, Root, components::*};
@@ -189,6 +189,7 @@ impl Root {
             .w_full()
             .text_size(px(12.))
             .text_color(t.on_surface_variant)
+            .font_features(tabular_nums())
             .child(format_time(shown as u32))
             .child(
                 div()
@@ -300,7 +301,10 @@ impl Root {
             .px_4()
             .rounded(px(36.))
             .bg(t.surface_container_high)
-            .child(info)
+            .child(enter(
+                SharedString::from(track.map_or(String::new(), |t| t.id.clone())),
+                info,
+            ))
             .child(
                 div()
                     .flex()

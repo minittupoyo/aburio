@@ -288,7 +288,11 @@ impl Root {
                     .px_8()
                     .pt_2()
                     .pb_8()
-                    .child(body),
+                    .child({
+                        let loaded = !matches!(page.content, Content::Loading);
+                        let id = page.id as usize * 2 + usize::from(loaded);
+                        enter(("page-enter", id), div().child(body))
+                    }),
             )
     }
 
@@ -298,15 +302,26 @@ impl Root {
             .flex()
             .flex_none()
             .items_center()
-            .gap_2()
             .px_6()
             .py_3()
-            .when(self.pages.len() > 1, |el| {
-                el.child(
-                    icon_button("back", "arrow_back", 48., ButtonStyle::Standard, t)
-                        .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
-                )
-            })
+            .child(
+                div()
+                    .flex_none()
+                    .overflow_hidden()
+                    .child(
+                        icon_button("back", "arrow_back", 48., ButtonStyle::Standard, t)
+                            .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
+                    )
+                    .with_spring(
+                        "back-slot",
+                        SpringAnimation::new(theme::spatial_fast()).to(if self.pages.len() > 1 {
+                            1.
+                        } else {
+                            0.
+                        }),
+                        |el, v: f32| el.w(px(56. * v.max(0.))).opacity(v.clamp(0., 1.)),
+                    ),
+            )
             .child(
                 div()
                     .flex()
@@ -327,7 +342,17 @@ impl Root {
                         }),
                     )
                     .child(icon("search", 24., t.on_surface_variant))
-                    .child(self.input.clone()),
+                    .child(div().flex_1().min_w_0().child(self.input.clone()))
+                    .when(!self.input.read(cx).is_empty(), |el| {
+                        el.pr_2().child(
+                            icon_button("clear", "close", 40., ButtonStyle::Standard, t).on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    this.input.update(cx, |input, cx| input.clear(window, cx));
+                                    window.focus(&this.input.focus_handle(cx), cx);
+                                }),
+                            ),
+                        )
+                    }),
             )
     }
 
@@ -529,6 +554,7 @@ impl Root {
                     .w(px(48.))
                     .flex_none()
                     .text_color(sub)
+                    .font_features(tabular_nums())
                     .child(track.duration.map(format_time).unwrap_or_default()),
             )
     }
@@ -590,11 +616,30 @@ impl Root {
             )
     }
 
-    pub(super) fn render_panel(
+    /// 幅をばねで伸縮させる。中身の幅は固定して折り返しを防ぐ
+    pub(super) fn render_panel_slot(
         &self,
         panel: Panel,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let open = if self.panel.is_some() { 1. } else { 0. };
+        div()
+            .flex()
+            .flex_none()
+            .min_h_0()
+            .overflow_hidden()
+            .child(self.render_panel(panel, cx))
+            .with_spring(
+                "panel-slot",
+                SpringAnimation::new(theme::spatial_default())
+                    .to(open)
+                    .from(0.),
+                // 340pxのパネルと右余白8px
+                |el, v: f32| el.w(px(348. * v.max(0.))),
+            )
+    }
+
+    fn render_panel(&self, panel: Panel, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = &self.theme;
         // M3 Expressiveのconnected button group
         let tab = |id: &'static str, label: &'static str, value: Panel, cx: &mut Context<Self>| {
@@ -607,9 +652,6 @@ impl Root {
                 .items_center()
                 .justify_center()
                 .h(px(40.))
-                .rounded(px(if selected { 20. } else { 8. }))
-                .when(first, |el| el.rounded_l(px(20.)))
-                .when(!first, |el| el.rounded_r(px(20.)))
                 .bg(if selected {
                     t.primary
                 } else {
@@ -628,6 +670,15 @@ impl Root {
                     }
                 }))
                 .child(label)
+                .with_spring(
+                    SharedString::from(format!("{id}-shape")),
+                    SpringAnimation::new(theme::spatial_fast()).to(if selected { 1. } else { 0. }),
+                    move |el, v: f32| {
+                        el.rounded(px(8. + 12. * v.max(0.)))
+                            .when(first, |el| el.rounded_l(px(20.)))
+                            .when(!first, |el| el.rounded_r(px(20.)))
+                    },
+                )
         };
         let body = match panel {
             Panel::Queue => div()
@@ -690,7 +741,14 @@ impl Root {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .child(body),
+                    .child(enter(
+                        match (panel, &self.lyrics) {
+                            (Panel::Queue, _) => "queue-enter",
+                            (Panel::Lyrics, Lyrics::Loading) => "lyrics-loading-enter",
+                            (Panel::Lyrics, _) => "lyrics-enter",
+                        },
+                        div().child(body),
+                    )),
             )
     }
 
@@ -758,9 +816,9 @@ impl Root {
 
     pub(super) fn render_snackbar(&self, message: String) -> impl IntoElement + use<> {
         let t = &self.theme;
+        let visible = if self.message_visible { 1. } else { 0. };
         div()
             .absolute()
-            .bottom(px(128.))
             .left(px(112.))
             .max_w(px(560.))
             .px_4()
@@ -770,5 +828,12 @@ impl Root {
             .text_color(t.inverse_on_surface)
             .shadow_lg()
             .child(message)
+            .with_spring(
+                "snackbar",
+                SpringAnimation::new(theme::spatial_default())
+                    .to(visible)
+                    .from(0.),
+                |el, v: f32| el.bottom(px(104. + 24. * v)).opacity(v.clamp(0., 1.)),
+            )
     }
 }

@@ -73,6 +73,8 @@ pub struct Root {
     pub library: Library,
     player: Player,
     pub panel: Option<Panel>,
+    /// 閉じるアニメーション中も描画するため、最後に開いたパネルを持つ
+    pub panel_shown: Option<Panel>,
     pub lyrics: Lyrics,
     lyrics_id: String,
     pub position: f64,
@@ -83,6 +85,7 @@ pub struct Root {
     pub muted: bool,
     pub phase: f32,
     pub message: Option<String>,
+    pub message_visible: bool,
     pub progress_bounds: Rc<Cell<Bounds<Pixels>>>,
     pub volume_bounds: Rc<Cell<Bounds<Pixels>>>,
     failures: usize,
@@ -103,6 +106,8 @@ impl Focusable for Root {
 impl Root {
     pub fn new(api: Api, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| TextInput::new("曲、アーティスト、アルバムを検索", cx));
+        // 入力の有無でクリアボタンを出し分ける
+        cx.observe(&input, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&input, |this, _, event: &Submitted, cx| {
             this.navigate(Route::Search(event.0.clone()), cx);
         })
@@ -139,6 +144,7 @@ impl Root {
             library,
             player,
             panel: None,
+            panel_shown: None,
             lyrics: Lyrics::Missing,
             lyrics_id: String::new(),
             position: 0.,
@@ -148,6 +154,7 @@ impl Root {
             muted: false,
             phase: 0.,
             message: None,
+            message_visible: false,
             progress_bounds: Default::default(),
             volume_bounds: Default::default(),
             failures: 0,
@@ -232,10 +239,11 @@ impl Root {
 
     pub fn notify_message(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
         self.message = Some(message.into());
+        self.message_visible = true;
         self.message_task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(6)).await;
             let _ = this.update(cx, |this, cx| {
-                this.message = None;
+                this.message_visible = false;
                 cx.notify();
             });
         });
@@ -343,6 +351,7 @@ impl Root {
 
     pub fn toggle_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
         self.panel = (self.panel != Some(panel)).then_some(panel);
+        self.panel_shown = self.panel.or(self.panel_shown);
         self.load_lyrics(cx);
         cx.notify();
     }
@@ -512,8 +521,8 @@ impl Render for Root {
                     .min_h_0()
                     .child(self.render_rail(cx))
                     .child(self.render_content(cx))
-                    .when_some(self.panel, |el, panel| {
-                        el.child(self.render_panel(panel, cx))
+                    .when_some(self.panel_shown, |el, panel| {
+                        el.child(self.render_panel_slot(panel, cx))
                     }),
             )
             .child(self.render_player_bar(cx))

@@ -79,6 +79,10 @@ fn spring(stiffness: f32, damping_ratio: f32) -> SpringConfig {
     SpringConfig::new(stiffness, 2.0 * damping_ratio * stiffness.sqrt(), 1.0)
 }
 
+pub fn spatial_default() -> SpringConfig {
+    spring(380.0, 0.8)
+}
+
 pub fn spatial_fast() -> SpringConfig {
     spring(800.0, 0.6)
 }

@@ -1,14 +1,14 @@
 //! M3 Expressiveのコンポーネント
 
-use std::{f32::consts::TAU, time::Duration};
+use std::{f32::consts::TAU, sync::Arc, time::Duration};
 
 use gpui::{
-    Animation, AnimationExt, App, Bounds, Div, ElementId, FontWeight, Hsla, LineCap, LineJoin,
-    ObjectFit, PathBuilder, PathStyle, Pixels, SharedString, Stateful, StrokeOptions, Svg, Window,
-    canvas, div, fill, img, point, prelude::*, px, size, svg,
+    Animation, AnimationExt, App, Bounds, Div, ElementId, FontFeatures, FontWeight, Hsla, LineCap,
+    LineJoin, ObjectFit, PathBuilder, PathStyle, Pixels, SharedString, Stateful, StrokeOptions,
+    Svg, Window, canvas, div, fill, img, point, prelude::*, px, sampled_easing, size, svg,
 };
 
-use crate::theme::Theme;
+use crate::theme::{self, Theme};
 
 pub fn icon(name: &str, size: f32, color: Hsla) -> Svg {
     svg()
@@ -86,6 +86,20 @@ pub fn button(
         .active(|s| s.rounded(px(16.)))
         .child(icon(icon_name, 24., fg))
         .child(label.into())
+}
+
+/// 下からせり上がりながら現れる。`id`が変わるたびに再生される
+pub fn enter(id: impl Into<ElementId>, el: Div) -> impl IntoElement {
+    let (duration, easing) = sampled_easing(theme::spatial_default(), 0.001);
+    el.relative()
+        .with_animation(id, Animation::new(duration).with_easing(easing), |el, v| {
+            el.opacity(v.clamp(0., 1.)).top(px((1. - v) * 24.))
+        })
+}
+
+/// 時刻の桁がずれないように等幅数字にする
+pub fn tabular_nums() -> FontFeatures {
+    FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
 }
 
 pub fn headline(text: impl Into<SharedString>) -> Div {
