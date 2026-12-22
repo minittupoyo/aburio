@@ -4,7 +4,7 @@ mod components;
 mod pages;
 mod player_bar;
 
-use std::{cell::Cell, rc::Rc, time::Duration};
+use std::{cell::Cell, rc::Rc, sync::Arc, time::Duration};
 
 use gpui::{
     App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable, Font, FontFallbacks,
@@ -63,6 +63,12 @@ pub enum Lyrics {
     Missing,
 }
 
+/// 曲IDと取得済みまたは取得中の音声
+struct Prefetch {
+    id: String,
+    task: Task<anyhow::Result<Arc<[u8]>>>,
+}
+
 pub struct Root {
     api: Api,
     pub theme: Theme,
@@ -72,6 +78,9 @@ pub struct Root {
     pub queue: Queue,
     pub library: Library,
     player: Player,
+    /// 再生中の音声。同じ曲の再生し直しに使う
+    audio: Option<(String, Arc<[u8]>)>,
+    prefetch: Option<Prefetch>,
     pub panel: Option<Panel>,
     /// 閉じるアニメーション中も描画するため、最後に開いたパネルを持つ
     pub panel_shown: Option<Panel>,
@@ -143,6 +152,8 @@ impl Root {
             queue: Queue::default(),
             library,
             player,
+            audio: None,
+            prefetch: None,
             panel: None,
             panel_shown: None,
             lyrics: Lyrics::Missing,
@@ -277,11 +288,24 @@ impl Root {
         self.seeking = None;
         self.resolving = true;
         let id = track.id.clone();
+        let cached = self.audio.clone().filter(|(cached, _)| *cached == id);
+        let prefetched = self.prefetch.take().filter(|p| p.id == id);
         self.load_task = cx.spawn(async move |this, cx| {
-            let data = player::fetch(id).await;
+            let data = match (cached, prefetched) {
+                (Some((_, data)), _) => Ok(data),
+                (None, Some(prefetch)) => match prefetch.task.await {
+                    Ok(data) => Ok(data),
+                    // 先読みに失敗していたら取り直す
+                    Err(_) => player::fetch(id.clone()).await,
+                },
+                (None, None) => player::fetch(id.clone()).await,
+            };
             let _ = this.update(cx, |this, cx| {
                 this.resolving = false;
-                let result = data.and_then(|data| this.player.load(data));
+                let result = data.and_then(|data| {
+                    this.audio = Some((id, data.clone()));
+                    this.player.load(data)
+                });
                 match result {
                     Ok(()) => {
                         if let Some(track) = this.queue.current().cloned() {
@@ -297,6 +321,24 @@ impl Root {
         self.load_lyrics(cx);
         self.extend_queue(cx);
         cx.notify();
+    }
+
+    /// 次の曲を裏で取得する。キューの変更で次の曲が変われば取り直す
+    fn prefetch_upcoming(&mut self, cx: &mut Context<Self>) {
+        let Some(track) = self.queue.upcoming() else {
+            return;
+        };
+        let id = &track.id;
+        let ready = self.prefetch.as_ref().is_some_and(|p| p.id == *id)
+            || self.audio.as_ref().is_some_and(|(cached, _)| cached == id);
+        if ready {
+            return;
+        }
+        let id = id.clone();
+        self.prefetch = Some(Prefetch {
+            task: cx.background_spawn(player::fetch(id.clone())),
+            id,
+        });
     }
 
     fn playback_failed(&mut self, error: String, cx: &mut Context<Self>) {
@@ -459,6 +501,7 @@ impl Root {
         if !self.player.loaded() {
             return;
         }
+        self.prefetch_upcoming(cx);
         if self.player.playing {
             self.failures = 0;
             self.phase = (self.phase + 0.18) % std::f32::consts::TAU;

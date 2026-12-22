@@ -9,7 +9,7 @@ GPUI製のYouTube Musicデスクトップクライアント。デザインはMat
 - Linux: glibc 2.35以降、ALSA(`libasound`)、`libxcb`、`libxkbcommon`、`libxkbcommon-x11`、Vulkanドライバ
 - Windows、macOS: 追加の導入は不要(CIでビルドのみ確認、動作は未確認)
 
-yt-dlpとDenoは初回起動時に公式のリリースから取得し、SHA-256を検証してアプリのデータフォルダ(Linuxは`~/.local/share/aburio/bin`)に置く。合計約140MB。yt-dlpは自動で更新する。手元のものを使う場合は環境変数`ABURIO_YTDLP`、`ABURIO_DENO`で指定する。
+yt-dlpとDenoは初回起動時に公式のリリースから取得し、SHA-256を検証してアプリのデータフォルダ(Linuxは`~/.local/share/aburio/bin`)に置く。合計約190MB。yt-dlpは自動で更新する。手元のものを使う場合は環境変数`ABURIO_YTDLP`、`ABURIO_DENO`で指定する。
 
 ## ビルド
 

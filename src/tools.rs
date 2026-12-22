@@ -12,6 +12,7 @@ use tokio::sync::Mutex;
 
 const YTDLP_RELEASE: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download";
 const DENO_RELEASE: &str = "https://github.com/denoland/deno/releases/latest/download";
+const MARKER: &str = ".installed";
 const UPDATE_INTERVAL: Duration = Duration::from_secs(3 * 24 * 60 * 60);
 
 pub struct Tools {
@@ -22,13 +23,13 @@ pub struct Tools {
 fn ytdlp_asset() -> Result<&'static str> {
     use std::env::consts::{ARCH, OS};
     Ok(match (OS, ARCH) {
-        ("linux", "x86_64") if cfg!(target_env = "musl") => "yt-dlp_musllinux",
-        ("linux", "x86_64") => "yt-dlp_linux",
-        ("linux", "aarch64") if cfg!(target_env = "musl") => "yt-dlp_musllinux_aarch64",
-        ("linux", "aarch64") => "yt-dlp_linux_aarch64",
-        ("windows", "x86_64") => "yt-dlp.exe",
-        ("windows", "aarch64") => "yt-dlp_arm64.exe",
-        ("macos", _) => "yt-dlp_macos",
+        ("linux", "x86_64") if cfg!(target_env = "musl") => "yt-dlp_musllinux.zip",
+        ("linux", "x86_64") => "yt-dlp_linux.zip",
+        ("linux", "aarch64") if cfg!(target_env = "musl") => "yt-dlp_musllinux_aarch64.zip",
+        ("linux", "aarch64") => "yt-dlp_linux_aarch64.zip",
+        ("windows", "x86_64") => "yt-dlp_win.zip",
+        ("windows", "aarch64") => "yt-dlp_win_arm64.zip",
+        ("macos", _) => "yt-dlp_macos.zip",
         _ => bail!("未対応の環境です: {OS} {ARCH}"),
     })
 }
@@ -106,18 +107,47 @@ fn write_executable(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-async fn install_ytdlp(path: &Path) -> Result<()> {
+/// 起動のたびに展開する単一ファイル版は遅いので、展開済みの版を置く。
+/// `marker`にはzipのハッシュと実行ファイル名を記録する
+async fn install_ytdlp(dir: &Path) -> Result<()> {
     let name = ytdlp_asset()?;
     let sums_url = format!("{YTDLP_RELEASE}/SHA2-256SUMS");
-    if let Ok(current) = std::fs::read(path) {
+    let marker = dir.join(MARKER);
+    if let Ok(current) = std::fs::read_to_string(&marker) {
         let sums = String::from_utf8(get(&sums_url).await?)?;
-        if find_hash(&sums, name) == Some(sha256(&current)) {
+        if find_hash(&sums, name).as_deref() == current.lines().next() {
             // 最新なので確認日時だけ更新する
-            return write_executable(path, &current);
+            std::fs::write(&marker, current)?;
+            return Ok(());
         }
     }
     let url = format!("{YTDLP_RELEASE}/{name}");
-    write_executable(path, &download_verified(&url, &sums_url, name).await?)
+    let zip = download_verified(&url, &sums_url, name).await?;
+    let hash = sha256(&zip);
+    let mut archive = zip::ZipArchive::new(Cursor::new(zip))?;
+    let program = archive
+        .file_names()
+        .filter_map(Result::ok)
+        .find(|n| !n.contains('/'))
+        .context("実行ファイルがありません")?
+        .into_owned();
+    let (tmp, old) = (dir.with_extension("tmp"), dir.with_extension("old"));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let _ = std::fs::remove_dir_all(&old);
+    archive.extract(&tmp)?;
+    std::fs::write(tmp.join(MARKER), format!("{hash}\n{program}\n"))?;
+    if dir.exists() {
+        std::fs::rename(dir, &old)?;
+    }
+    std::fs::rename(&tmp, dir)?;
+    let _ = std::fs::remove_dir_all(&old);
+    Ok(())
+}
+
+fn installed_ytdlp(dir: &Path) -> Option<PathBuf> {
+    let marker = std::fs::read_to_string(dir.join(MARKER)).ok()?;
+    let path = dir.join(marker.lines().nth(1)?);
+    path.exists().then_some(path)
 }
 
 async fn install_deno(path: &Path) -> Result<()> {
@@ -146,16 +176,18 @@ async fn install(update: bool) -> Result<Tools> {
     let ytdlp = match std::env::var_os("ABURIO_YTDLP") {
         Some(path) => path.into(),
         None => {
-            let path = bin_dir().join(exe("yt-dlp"));
-            if !path.exists() {
-                install_ytdlp(&path).await.context("yt-dlpの取得に失敗")?;
-            } else if (update || is_stale(&path))
-                && let Err(e) = install_ytdlp(&path).await
+            let dir = bin_dir().join("yt-dlp-dist");
+            if installed_ytdlp(&dir).is_none() {
+                install_ytdlp(&dir).await.context("yt-dlpの取得に失敗")?;
+                // 以前の単一ファイル版を消す
+                let _ = std::fs::remove_file(bin_dir().join(exe("yt-dlp")));
+            } else if (update || is_stale(&dir.join(MARKER)))
+                && let Err(e) = install_ytdlp(&dir).await
             {
                 // 更新できなくても手元の版で続行する
                 eprintln!("yt-dlpを更新できません: {e:#}");
             }
-            path
+            installed_ytdlp(&dir).context("yt-dlpがありません")?
         }
     };
     let deno = match std::env::var_os("ABURIO_DENO") {

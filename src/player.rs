@@ -1,7 +1,9 @@
 use std::{
     collections::HashMap,
     io::Cursor,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr},
     process::Stdio,
+    sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -14,6 +16,8 @@ use crate::{net, tools};
 const CHUNK: u64 = 1024 * 1024;
 /// symphoniaで再生できるAAC-LCを選ぶ
 const FORMAT: &str = "bestaudio[acodec=mp4a.40.2]/bestaudio[ext=m4a]/18";
+/// URLの解決が速く、`available_at`の待ちもないクライアント
+const FAST_CLIENT: &str = "youtube:player_client=visionos;skip=hls,dash,translated_subs";
 
 #[derive(Deserialize)]
 struct Stream {
@@ -23,8 +27,17 @@ struct Stream {
     available_at: Option<f64>,
 }
 
-async fn resolve(video_id: &str, update: bool) -> Result<Stream> {
-    let tools = tools::ensure(update).await?;
+#[derive(Clone, Copy, PartialEq)]
+enum Attempt {
+    Fast,
+    /// yt-dlpの既定のクライアント。遅いが対応する曲が多い
+    Default,
+    /// yt-dlpを更新してから既定のクライアントを使う
+    Update,
+}
+
+async fn resolve(video_id: &str, attempt: Attempt) -> Result<Stream> {
+    let tools = tools::ensure(attempt == Attempt::Update).await?;
     let mut command = tokio::process::Command::new(&tools.ytdlp);
     let mut runtime = std::ffi::OsString::from("deno:");
     runtime.push(&tools.deno);
@@ -32,10 +45,15 @@ async fn resolve(video_id: &str, update: bool) -> Result<Stream> {
         .args(["--ignore-config", "--no-playlist", "-J", "-f", FORMAT])
         .arg("--js-runtimes")
         .arg(runtime)
-        .arg("--")
-        .arg(format!("https://music.youtube.com/watch?v={video_id}"))
         .stdin(Stdio::null())
         .kill_on_drop(true);
+    if attempt == Attempt::Fast {
+        command.args(["--extractor-args", FAST_CLIENT]);
+    }
+    // `--`より前に置く必要があるので最後にURLを足す
+    command
+        .arg("--")
+        .arg(format!("https://music.youtube.com/watch?v={video_id}"));
     #[cfg(windows)]
     command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     let output = tokio::time::timeout(Duration::from_secs(60), command.output())
@@ -52,6 +70,16 @@ async fn resolve(video_id: &str, update: bool) -> Result<Stream> {
     Ok(serde_json::from_slice(&output.stdout)?)
 }
 
+/// URLを発行した時と同じIPv4/IPv6で接続しないと拒否される
+fn local_address(url: &str) -> Option<IpAddr> {
+    let url = reqwest::Url::parse(url).ok()?;
+    let (_, ip) = url.query_pairs().find(|(key, _)| key == "ip")?;
+    Some(match ip.parse().ok()? {
+        IpAddr::V4(_) => Ipv4Addr::UNSPECIFIED.into(),
+        IpAddr::V6(_) => Ipv6Addr::UNSPECIFIED.into(),
+    })
+}
+
 /// 分割して取得する。一括取得は帯域を絞られる
 async fn download(stream: Stream) -> Result<Vec<u8>> {
     // available_atより前のアクセスは403になる
@@ -63,6 +91,7 @@ async fn download(stream: Stream) -> Result<Vec<u8>> {
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(20))
         .read_timeout(Duration::from_secs(30))
+        .local_address(local_address(&stream.url))
         .build()?;
     let mut data = Vec::new();
     loop {
@@ -95,14 +124,18 @@ async fn download(stream: Stream) -> Result<Vec<u8>> {
     }
 }
 
-/// 音声全体を取得する。失敗した場合はyt-dlpを更新して一度だけ再試行する
-pub async fn fetch(video_id: String) -> Result<Vec<u8>> {
+/// 音声全体を取得する。失敗するたびに次の方法を試す
+pub async fn fetch(video_id: String) -> Result<Arc<[u8]>> {
     net::run(async move {
-        let attempt = async |update| download(resolve(&video_id, update).await?).await;
-        match attempt(false).await {
-            Ok(data) => Ok(data),
-            Err(_) => attempt(true).await,
+        let attempt = async |kind| download(resolve(&video_id, kind).await?).await;
+        // 速いクライアントの403は取り直すと通ることが多い
+        for kind in [Attempt::Fast, Attempt::Fast, Attempt::Default] {
+            match attempt(kind).await {
+                Ok(data) => return Ok(data.into()),
+                Err(e) => eprintln!("{video_id}の取得に失敗: {e:#}"),
+            }
         }
+        attempt(Attempt::Update).await.map(Into::into)
     })
     .await
 }
@@ -131,7 +164,7 @@ impl Player {
         self.player.is_some()
     }
 
-    pub fn load(&mut self, data: Vec<u8>) -> Result<()> {
+    pub fn load(&mut self, data: Arc<[u8]>) -> Result<()> {
         self.stop();
         let len = data.len() as u64;
         let source = Decoder::builder()
@@ -217,6 +250,14 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn matches_url_ip_family() {
+        let family = |url| local_address(url).map(|ip| ip.is_ipv6());
+        assert_eq!(family("https://x/v?ip=192.0.2.1&a=1"), Some(false));
+        assert_eq!(family("https://x/v?ip=2001%3Adb8%3A%3A1"), Some(true));
+        assert_eq!(family("https://x/v?a=1"), None);
+    }
 
     /// ネットワークと音声デバイスを使う: cargo test -- --ignored
     #[test]

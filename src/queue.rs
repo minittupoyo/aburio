@@ -86,6 +86,17 @@ impl Queue {
         }
     }
 
+    /// 曲が終わった後に再生する曲
+    pub fn upcoming(&self) -> Option<&Track> {
+        match self.repeat {
+            Repeat::One => self.current(),
+            _ => self.tracks.get(self.index + 1).or_else(|| {
+                let wrap = self.repeat == Repeat::All;
+                self.tracks.first().filter(|_| wrap)
+            }),
+        }
+    }
+
     /// `auto`は曲の終了による遷移。進めない場合はfalse
     pub fn advance(&mut self, auto: bool) -> bool {
         if self.tracks.is_empty() {
@@ -154,6 +165,18 @@ mod tests {
         assert_eq!(q.index, 0);
         assert!(q.back());
         assert_eq!(q.index, 1);
+    }
+
+    #[test]
+    fn upcoming_follows_repeat_mode() {
+        let mut q = Queue::default();
+        q.replace(tracks(2), 1);
+        let upcoming = |q: &Queue| q.upcoming().map(|t| t.id.clone());
+        assert_eq!(upcoming(&q), None);
+        q.repeat = Repeat::All;
+        assert_eq!(upcoming(&q).as_deref(), Some("0"));
+        q.repeat = Repeat::One;
+        assert_eq!(upcoming(&q).as_deref(), Some("1"));
     }
 
     #[test]
