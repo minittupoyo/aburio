@@ -1,4 +1,6 @@
-//! IME対応の1行入力欄(GPUIのinput exampleを基にしたもの)
+//! IME対応の1行入力欄
+//!
+//! GPUIのinput example(Copyright Zed Industries, Inc.、Apache-2.0)を改変したもの
 
 use std::ops::Range;
 

@@ -31,3 +31,7 @@ jobs:
           path: |
             target/release/aburio
             target/release/aburio.exe
+            LICENSE
+            THIRD_PARTY.md
+            assets/LICENSE-material-symbols
+            assets/fonts/LICENSE-*

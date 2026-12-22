@@ -9,4 +9,5 @@ COPY . .
 RUN cargo test --locked --release && cargo build --locked --release
 
 FROM scratch
-COPY --from=build /src/target/release/aburio /
+COPY --from=build /src/target/release/aburio /src/LICENSE /src/THIRD_PARTY.md /
+COPY --from=build /src/assets/LICENSE-material-symbols /src/assets/fonts/LICENSE-* /licenses/

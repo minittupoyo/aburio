@@ -36,4 +36,8 @@ cargo run --release
 - ログインには未対応。お気に入りと再生履歴は`~/.local/share/aburio/library.json`に保存する
 - 非公式APIを使うため、YouTube側の変更で動かなくなることがある
 
-同梱物: [Material Symbols](https://github.com/google/material-design-icons)(Apache-2.0)、[Google Sans Flex](https://fonts.google.com/specimen/Google+Sans+Flex)、[Noto Sans JP](https://github.com/notofonts/noto-cjk)(いずれもOFL-1.1)。
+## ライセンス
+
+[GPL-3.0-only](LICENSE)。第三者の著作物は[THIRD_PARTY.md](THIRD_PARTY.md)を参照。
+
+YouTube、YouTube MusicはGoogle LLCの商標。このアプリはGoogleとは関係のない非公式のクライアント。
