@@ -456,7 +456,7 @@ impl Root {
             let _ = this.update(cx, |this, cx| {
                 this.lyrics = result.unwrap_or_else(|e| {
                     this.lyrics_id.clear();
-                    this.notify_message(format!("歌詞を取得できません: {e:#}"), cx);
+                    eprintln!("歌詞を取得できません: {e:#}");
                     Lyrics::Missing
                 });
                 cx.notify();
