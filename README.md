@@ -17,6 +17,8 @@ yt-dlpとDenoは初回起動時に公式のリリースから取得し、SHA-256
 cargo run --release
 ```
 
+Rust 1.100以降が必要。
+
 ビルドに必要なパッケージ(Ubuntu/Debian)は`packaging/linux-deps.sh`を参照。
 
 配布用のLinuxバイナリは、Dockerで`./packaging/build-linux.sh`を実行すると`dist/aburio`にできる。Windows、macOSを含む各環境のビルドはGitHub Actions(`.github/workflows/build.yml`)で行う。
