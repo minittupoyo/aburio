@@ -7,7 +7,7 @@ use gpui::{
     SpringAnimation, Stateful, div, prelude::*, px, rgb,
 };
 
-use super::{Content, Panel, Root, Route, components::*, playlist::Dialog};
+use super::{Content, Panel, Root, Route, components::*, menu::Origin, playlist::Dialog};
 use crate::{
     lyrics::{self, Lyrics},
     model::{Card, CardKind, Shelf, Track, format_time},
@@ -444,6 +444,7 @@ impl Root {
         let (like_track, queue_track) = (track.clone(), track.clone());
         let add_track = track.clone();
         let index = id.1;
+        let origin = playlist.map_or(Origin::List, |p| Origin::Playlist(p, index));
 
         let link =
             |key: &'static str, text: String, route: Option<Route>, cx: &mut Context<Self>| {
@@ -481,6 +482,7 @@ impl Root {
                     t.surface_container_high
                 })
             })
+            .on_mouse_down(MouseButton::Right, self.context_menu(track, origin, cx))
             .child(artwork(&track.thumb, 48., 12., t))
             .child(
                 div()
@@ -932,6 +934,10 @@ impl Root {
                 this.queue.index = i;
                 this.start_current(cx);
             }))
+            .on_mouse_down(
+                MouseButton::Right,
+                self.context_menu(track, Origin::Queue(i), cx),
+            )
             .child(artwork(&track.thumb, 40., 8., t))
             .child(
                 div()

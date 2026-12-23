@@ -1,6 +1,7 @@
 //! アプリの状態と操作
 
 mod components;
+mod menu;
 mod pages;
 mod player_bar;
 mod playlist;
@@ -97,6 +98,7 @@ pub struct Root {
     /// プレイリスト名の入力欄
     name_input: Entity<TextInput>,
     dialog: Option<playlist::Dialog>,
+    menu: Option<menu::ContextMenu>,
     pub pages: Vec<Page>,
     pub queue: Queue,
     pub library: Library,
@@ -200,6 +202,7 @@ impl Root {
             input,
             name_input,
             dialog: None,
+            menu: None,
             pages: Vec::new(),
             queue: Queue::default(),
             library,
@@ -338,6 +341,17 @@ impl Root {
         } else {
             self.queue.play_next(track);
             self.notify_message("次に再生します", cx);
+        }
+    }
+
+    pub fn append_to_queue(&mut self, track: Track, cx: &mut Context<Self>) {
+        if self.queue.tracks.is_empty() {
+            self.play_tracks(vec![track], 0, cx);
+        } else if self.queue.tracks.iter().any(|t| t.id == track.id) {
+            self.notify_message("キューに追加済みです", cx);
+        } else {
+            self.queue.append([track]);
+            self.notify_message("キューに追加しました", cx);
         }
     }
 
@@ -720,6 +734,12 @@ impl Root {
             }
             return;
         }
+        if self.menu.is_some() {
+            if key == "escape" {
+                self.close_menu(cx);
+            }
+            return;
+        }
         let input = self.input.focus_handle(cx);
         if input.is_focused(window) {
             if key == "escape" {
@@ -773,6 +793,7 @@ impl Render for Root {
                     }),
             )
             .child(self.render_player_bar(cx))
+            .when_some(self.render_menu(cx), |el, menu| el.child(menu))
             .when_some(self.render_dialog(cx), |el, dialog| el.child(dialog))
             .when_some(self.message.clone(), |el, message| {
                 el.child(self.render_snackbar(message))

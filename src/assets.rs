@@ -48,6 +48,8 @@ icons!(
     "error",
     "chevron_left",
     "chevron_right",
+    "album",
+    "person",
 );
 
 pub fn fonts() -> Vec<Cow<'static, [u8]>> {

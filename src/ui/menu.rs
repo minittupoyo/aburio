@@ -1,0 +1,217 @@
+//! 曲の右クリックメニュー
+
+use gpui::{
+    AnyElement, Context, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Window,
+    anchored, div, prelude::*, px,
+};
+
+use super::{Root, Route, components::*, playlist::Dialog};
+use crate::model::{CardKind, Track};
+
+/// 曲がどこに表示されているか
+#[derive(Clone, Copy)]
+pub(super) enum Origin {
+    List,
+    Playlist(u64, usize),
+    Queue(usize),
+}
+
+pub(super) struct ContextMenu {
+    track: Track,
+    origin: Origin,
+    position: Point<Pixels>,
+}
+
+#[derive(Clone)]
+enum Action {
+    PlayNext,
+    Enqueue,
+    AddToPlaylist,
+    ToggleLike,
+    Open(Route),
+    RemoveFromPlaylist(u64, usize),
+    RemoveFromQueue(usize),
+}
+
+impl Root {
+    /// 右クリックでメニューを開くハンドラ
+    pub(super) fn context_menu(
+        &self,
+        track: &Track,
+        origin: Origin,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&MouseDownEvent, &mut Window, &mut gpui::App) + 'static {
+        let track = track.clone();
+        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+            cx.stop_propagation();
+            this.menu = Some(ContextMenu {
+                track: track.clone(),
+                origin,
+                position: event.position,
+            });
+            cx.notify();
+        })
+    }
+
+    pub(super) fn close_menu(&mut self, cx: &mut Context<Self>) {
+        self.menu = None;
+        cx.notify();
+    }
+
+    fn menu_items(&self, menu: &ContextMenu) -> Vec<(&'static str, SharedString, Action)> {
+        let track = &menu.track;
+        let liked = self.library.is_liked(&track.id);
+        let mut items: Vec<(_, SharedString, _)> = vec![
+            ("playlist_play", "次に再生".into(), Action::PlayNext),
+            ("queue_music", "キューに追加".into(), Action::Enqueue),
+            (
+                "playlist_add",
+                "プレイリストに追加".into(),
+                Action::AddToPlaylist,
+            ),
+            if liked {
+                (
+                    "favorite-fill",
+                    "お気に入りから削除".into(),
+                    Action::ToggleLike,
+                )
+            } else {
+                ("favorite", "お気に入りに追加".into(), Action::ToggleLike)
+            },
+        ];
+
+        if let Some(id) = track.album.as_ref().and_then(|a| a.id.clone()) {
+            let route = Route::Collection(CardKind::Album, id);
+            if self.page().route != route {
+                items.push(("album", "アルバムに移動".into(), Action::Open(route)));
+            }
+        }
+        let artists: Vec<_> = track
+            .artists
+            .iter()
+            .filter_map(|a| Some((a.id.clone()?, &a.name)))
+            .collect();
+        let single = artists.len() == 1;
+        for (id, name) in artists {
+            let route = Route::Collection(CardKind::Artist, id);
+            if self.page().route == route {
+                continue;
+            }
+            let label = if single {
+                "アーティストに移動".into()
+            } else {
+                format!("{name}に移動").into()
+            };
+            items.push(("person", label, Action::Open(route)));
+        }
+
+        match menu.origin {
+            Origin::Playlist(id, index) => items.push((
+                "delete",
+                "プレイリストから削除".into(),
+                Action::RemoveFromPlaylist(id, index),
+            )),
+            // 再生中の曲はキューから外せない
+            Origin::Queue(index) if index != self.queue.index => items.push((
+                "close",
+                "キューから削除".into(),
+                Action::RemoveFromQueue(index),
+            )),
+            _ => {}
+        }
+        items
+    }
+
+    fn run_menu_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ContextMenu { track, .. }) = self.menu.take() else {
+            return;
+        };
+        match action {
+            Action::PlayNext => self.enqueue(track, cx),
+            Action::Enqueue => self.append_to_queue(track, cx),
+            Action::AddToPlaylist => {
+                self.open_dialog(Dialog::Add(Box::new(track)), window, cx);
+            }
+            Action::ToggleLike => self.library.toggle_like(&track),
+            Action::Open(route) => self.navigate(route, cx),
+            // 開いている間に並びが変わっていたら何もしない
+            Action::RemoveFromPlaylist(id, index) => {
+                let same = self
+                    .library
+                    .playlist(id)
+                    .and_then(|p| p.tracks.get(index))
+                    .is_some_and(|t| t.id == track.id);
+                if same {
+                    self.remove_from_playlist(id, index, cx);
+                }
+            }
+            Action::RemoveFromQueue(index) => {
+                if self
+                    .queue
+                    .tracks
+                    .get(index)
+                    .is_some_and(|t| t.id == track.id)
+                {
+                    self.queue.remove(index);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn render_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let t = &self.theme;
+        let menu = self.menu.as_ref()?;
+        let items = self.menu_items(menu).into_iter().enumerate();
+        let panel = div()
+            .id("context-menu")
+            .occlude()
+            .flex()
+            .flex_col()
+            .w(px(260.))
+            .p_1()
+            .rounded(px(16.))
+            .bg(t.surface_container_high)
+            .shadow_lg()
+            // 背後の閉じる操作に伝えない
+            .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
+            .children(items.map(|(i, (name, label, action))| {
+                div()
+                    .id(("menu-item", i))
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .h(px(44.))
+                    .px_3()
+                    .rounded(px(12.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(t.surface_container_highest))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.run_menu_action(action.clone(), window, cx);
+                    }))
+                    .child(icon(name, 20., t.on_surface_variant))
+                    .child(div().flex_1().min_w_0().truncate().child(label))
+            }));
+        let close =
+            |this: &mut Self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>| {
+                this.close_menu(cx);
+            };
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .occlude()
+                .on_mouse_down(MouseButton::Left, cx.listener(close))
+                .on_mouse_down(MouseButton::Right, cx.listener(close))
+                .child(
+                    anchored()
+                        .position(menu.position)
+                        .snap_to_window_with_margin(px(8.))
+                        .child(enter("context-menu-enter", div().child(panel))),
+                )
+                .into_any_element(),
+        )
+    }
+}

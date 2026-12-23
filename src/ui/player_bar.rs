@@ -7,7 +7,7 @@ use gpui::{
     Pixels, Point, SharedString, SpringAnimation, canvas, div, prelude::*, px,
 };
 
-use super::{Panel, Root, components::*};
+use super::{Panel, Root, components::*, menu::Origin};
 use crate::{model::format_time, queue::Repeat, theme};
 
 struct SeekDrag;
@@ -45,40 +45,44 @@ impl Root {
             .min_w_0()
             .when_some(track, |el, track| {
                 let like = track.clone();
-                el.child(artwork(&track.thumb, 64., 16., t))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(16.))
-                                    .font_weight(FontWeight::BOLD)
-                                    .child(track.title.clone()),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_color(t.on_surface_variant)
-                                    .child(track.artist_names()),
-                            ),
-                    )
-                    .child(
-                        icon_button(
-                            "bar-like",
-                            if liked { "favorite-fill" } else { "favorite" },
-                            40.,
-                            ButtonStyle::Standard,
-                            t,
+                el.on_mouse_down(
+                    MouseButton::Right,
+                    self.context_menu(track, Origin::List, cx),
+                )
+                .child(artwork(&track.thumb, 64., 16., t))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(16.))
+                                .font_weight(FontWeight::BOLD)
+                                .child(track.title.clone()),
                         )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.library.toggle_like(&like);
-                            cx.notify();
-                        })),
+                        .child(
+                            div()
+                                .truncate()
+                                .text_color(t.on_surface_variant)
+                                .child(track.artist_names()),
+                        ),
+                )
+                .child(
+                    icon_button(
+                        "bar-like",
+                        if liked { "favorite-fill" } else { "favorite" },
+                        40.,
+                        ButtonStyle::Standard,
+                        t,
                     )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.library.toggle_like(&like);
+                        cx.notify();
+                    })),
+                )
             });
 
         let toggle_style = |on: bool| {
