@@ -6,10 +6,7 @@ use gpui::{
 };
 
 use super::{Root, Route, components::*, pages::CARD_SIZE};
-use crate::{
-    library::Playlist,
-    model::{Track, resize_thumb},
-};
+use crate::{library::Playlist, model::Track};
 
 pub(super) enum Dialog {
     Create,
@@ -528,5 +525,5 @@ fn cover(playlist: &Playlist) -> String {
     playlist
         .tracks
         .first()
-        .map_or(String::new(), |t| resize_thumb(&t.thumb, 544))
+        .map_or(String::new(), |t| t.thumb.clone())
 }

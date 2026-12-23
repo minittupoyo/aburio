@@ -9,7 +9,10 @@ use gpui::{
     div, fill, img, point, prelude::*, px, sampled_easing, size, svg,
 };
 
-use crate::theme::{self, Theme};
+use crate::{
+    model::resize_thumb,
+    theme::{self, Theme},
+};
 
 pub fn icon(name: &str, size: f32, color: Hsla) -> Svg {
     svg()
@@ -183,8 +186,9 @@ pub fn artwork(url: &str, size: f32, radius: f32, t: &Theme) -> Div {
     if url.is_empty() {
         frame.child(icon("music_note", size * 0.4, t.on_surface_variant))
     } else {
+        // HiDPIでもぼけないように表示の2倍を取得する
         frame.child(
-            img(url.to_string())
+            img(resize_thumb(url, size as u32 * 2))
                 .size(px(size))
                 .rounded(px(radius))
                 .object_fit(ObjectFit::Cover),

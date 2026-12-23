@@ -1,6 +1,7 @@
 //! アプリの状態と操作
 
 mod components;
+mod image_cache;
 mod menu;
 mod pages;
 mod player_bar;
@@ -99,6 +100,7 @@ pub struct Root {
     name_input: Entity<TextInput>,
     dialog: Option<playlist::Dialog>,
     menu: Option<menu::ContextMenu>,
+    images: Entity<image_cache::LruImageCache>,
     pub pages: Vec<Page>,
     pub queue: Queue,
     pub library: Library,
@@ -203,6 +205,7 @@ impl Root {
             name_input,
             dialog: None,
             menu: None,
+            images: cx.new(|_| Default::default()),
             pages: Vec::new(),
             queue: Queue::default(),
             library,
@@ -766,8 +769,10 @@ impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_lyrics(window);
         self.follow_shelves(window);
+        self.images.update(cx, |images, cx| images.trim(window, cx));
         let t = &self.theme;
         div()
+            .image_cache(self.images.clone())
             .size_full()
             .flex()
             .flex_col()
