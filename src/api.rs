@@ -2,7 +2,7 @@ use anyhow::Result;
 use futures::future::join_all;
 use rustypipe::{
     client::{RustyPipe, RustyPipeQuery},
-    model::{AlbumItem, ArtistItem, MusicPlaylistItem, Thumbnail, TrackItem},
+    model::{AlbumItem, AlbumType, ArtistItem, MusicPlaylistItem, Thumbnail, TrackItem},
     param::{Country, Language},
 };
 
@@ -106,7 +106,11 @@ fn playlist_card(p: MusicPlaylistItem) -> Card {
 }
 
 fn shelf(title: &str, cards: impl IntoIterator<Item = Card>) -> Option<Shelf> {
-    let cards: Vec<_> = cards.into_iter().take(12).collect();
+    full_shelf(title, cards.into_iter().take(12))
+}
+
+fn full_shelf(title: &str, cards: impl IntoIterator<Item = Card>) -> Option<Shelf> {
+    let cards: Vec<_> = cards.into_iter().collect();
     (!cards.is_empty()).then(|| Shelf {
         title: title.into(),
         cards,
@@ -268,9 +272,14 @@ impl Api {
                     }
                 }
                 CardKind::Artist => {
-                    let a = q.music_artist(id, false).await?;
+                    let a = q.music_artist(id, true).await?;
+                    let (albums, singles): (Vec<_>, Vec<_>) = a
+                        .albums
+                        .into_iter()
+                        .partition(|a| a.album_type == AlbumType::Album);
                     let shelves = [
-                        shelf("アルバムとシングル", a.albums.into_iter().map(album_card)),
+                        full_shelf("アルバム", albums.into_iter().map(album_card)),
+                        full_shelf("シングルとEP", singles.into_iter().map(album_card)),
                         shelf("プレイリスト", a.playlists.into_iter().map(playlist_card)),
                         shelf(
                             "似ているアーティスト",
