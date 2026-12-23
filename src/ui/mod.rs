@@ -7,6 +7,8 @@ mod playlist;
 
 use std::{
     cell::Cell,
+    cell::RefCell,
+    collections::HashMap,
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -63,6 +65,16 @@ pub struct Page {
     pub route: Route,
     pub content: Content,
     pub scroll: ScrollHandle,
+    /// 横スクロールする棚ごとの状態。キーは見出し
+    pub shelf_scrolls: RefCell<HashMap<String, ShelfScroll>>,
+}
+
+#[derive(Default)]
+pub struct ShelfScroll {
+    pub handle: ScrollHandle,
+    /// ボタン操作で向かっている横位置
+    pub target: Option<Pixels>,
+    frame: Option<Instant>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -244,6 +256,7 @@ impl Root {
             route,
             content: Content::Loading,
             scroll: ScrollHandle::new(),
+            shelf_scrolls: Default::default(),
         });
         self.load_page(cx);
     }
@@ -529,6 +542,33 @@ impl Root {
         window.request_animation_frame();
     }
 
+    fn follow_shelves(&mut self, window: &mut Window) {
+        let Some(page) = self.pages.last() else {
+            return;
+        };
+        for shelf in page.shelf_scrolls.borrow_mut().values_mut() {
+            let Some(target) = shelf.target else {
+                shelf.frame = None;
+                continue;
+            };
+            let now = Instant::now();
+            let elapsed = shelf
+                .frame
+                .replace(now)
+                .map_or(0.007, |last| (now - last).as_secs_f32().min(0.033));
+            let offset = shelf.handle.offset();
+            let distance = target - offset.x;
+            let x = if distance.abs() > px(0.5) {
+                window.request_animation_frame();
+                offset.x + distance * (1. - (-12. * elapsed).exp())
+            } else {
+                shelf.target = None;
+                target
+            };
+            shelf.handle.set_offset(point(x, offset.y));
+        }
+    }
+
     pub fn is_playing(&self) -> bool {
         self.player.playing
     }
@@ -705,6 +745,7 @@ impl Root {
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_lyrics(window);
+        self.follow_shelves(window);
         let t = &self.theme;
         div()
             .size_full()

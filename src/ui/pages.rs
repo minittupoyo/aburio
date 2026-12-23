@@ -250,6 +250,8 @@ impl Root {
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&page.scroll)
+                    // 横方向の操作で縦に動かないようにする
+                    .restrict_scroll_to_axis()
                     .px_8()
                     .pt_2()
                     .pb_8()
@@ -570,21 +572,78 @@ impl Root {
     fn shelves(&self, shelves: &[Shelf], cx: &mut Context<Self>) -> Vec<Div> {
         shelves
             .iter()
-            .map(|shelf| {
+            .map(|shelf| self.shelf_row(shelf, cx))
+            .collect()
+    }
+
+    fn shelf_row(&self, shelf: &Shelf, cx: &mut Context<Self>) -> Div {
+        let handle = self
+            .page()
+            .shelf_scrolls
+            .borrow_mut()
+            .entry(shelf.title.clone())
+            .or_default()
+            .handle
+            .clone();
+        let arrow = |name: &'static str, direction: f32, cx: &mut Context<Self>| {
+            let title = shelf.title.clone();
+            icon_button(
+                SharedString::from(format!("{name}-{title}")),
+                name,
+                32.,
+                ButtonStyle::Standard,
+                &self.theme,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| this.scroll_shelf(&title, direction, cx)))
+        };
+        let title = shelf.title.clone();
+        div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .gap_3()
+            .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(headline(shelf.title.clone()))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_2()
-                            .children(shelf.cards.iter().map(|card| self.card(card, cx))),
-                    )
-            })
-            .collect()
+                    .items_center()
+                    .gap_1()
+                    .child(div().flex_1().child(headline(shelf.title.clone())))
+                    // 画面に収まりそうな数ならボタンを出さない
+                    .when(shelf.cards.len() > 4, |el| {
+                        el.child(arrow("chevron_left", 1., cx)).child(arrow(
+                            "chevron_right",
+                            -1.,
+                            cx,
+                        ))
+                    }),
+            )
+            .child(
+                div()
+                    .id(SharedString::from(format!("shelf-{}", shelf.title)))
+                    .flex()
+                    .gap_2()
+                    .overflow_x_scroll()
+                    // 縦のホイール操作はページのスクロールに渡す
+                    .restrict_scroll_to_axis()
+                    .track_scroll(&handle)
+                    .on_scroll(cx.listener(move |this, _, _, _| {
+                        if let Some(shelf) = this.page().shelf_scrolls.borrow_mut().get_mut(&title)
+                        {
+                            shelf.target = None;
+                        }
+                    }))
+                    .children(shelf.cards.iter().map(|card| self.card(card, cx))),
+            )
+    }
+
+    fn scroll_shelf(&mut self, title: &str, direction: f32, cx: &mut Context<Self>) {
+        if let Some(shelf) = self.page().shelf_scrolls.borrow_mut().get_mut(title) {
+            let from = shelf.target.unwrap_or(shelf.handle.offset().x);
+            let step = shelf.handle.bounds().size.width * 0.8;
+            let max = shelf.handle.max_offset().x.max(px(0.));
+            shelf.target = Some((from + step * direction).min(px(0.)).max(-max));
+        }
+        cx.notify();
     }
 
     fn card(&self, card: &Card, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -598,6 +657,7 @@ impl Root {
         pressable(SharedString::from(format!("card-{}", card.id)), 28., 16.)
             .flex()
             .flex_col()
+            .flex_none()
             .gap_1()
             .w(px(CARD_SIZE + 16.))
             .p_2()
