@@ -50,6 +50,8 @@ icons!(
     "chevron_right",
     "album",
     "person",
+    "settings",
+    "settings-fill",
 );
 
 pub fn fonts() -> Vec<Cow<'static, [u8]>> {

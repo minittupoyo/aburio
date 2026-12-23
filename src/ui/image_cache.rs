@@ -4,9 +4,6 @@ use std::{collections::HashMap, sync::Arc};
 
 use gpui::{App, ImageCache, ImageCacheError, ImageCacheItem, RenderImage, Resource, Window};
 
-/// デコード後の画像の合計の上限
-const BUDGET: usize = 96 * 1024 * 1024;
-
 struct Entry {
     item: ImageCacheItem,
     /// 最後に描画したフレーム
@@ -45,8 +42,8 @@ fn evictions<K>(mut images: Vec<(K, usize, u64)>, current: u64, budget: usize) -
 }
 
 impl LruImageCache {
-    /// フレームの描画を始める前に呼ぶ
-    pub fn trim(&mut self, window: &mut Window, cx: &mut App) {
+    /// フレームの描画を始める前に呼ぶ。`budget`はデコード後の画像の合計の上限
+    pub fn trim(&mut self, budget: usize, window: &mut Window, cx: &mut App) {
         let loaded = self
             .entries
             .iter()
@@ -55,7 +52,7 @@ impl LruImageCache {
                 Some((key.clone(), bytes(&image), entry.used))
             })
             .collect();
-        for key in evictions(loaded, self.frame, BUDGET) {
+        for key in evictions(loaded, self.frame, budget) {
             if let Some(Ok(image)) = self.entries.remove(&key).and_then(|e| e.item.get()) {
                 cx.drop_image(image, Some(window));
             }

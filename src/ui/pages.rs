@@ -24,6 +24,7 @@ impl Root {
             (Route::Home, "home", "ホーム"),
             (Route::Explore, "explore", "探索"),
             (Route::Library, "library_music", "ライブラリ"),
+            (Route::Settings, "settings", "設定"),
         ];
         div()
             .flex()
@@ -230,6 +231,7 @@ impl Root {
                     .into_any_element()
             }
             Content::Library => self.render_library(cx),
+            Content::Settings => self.render_settings(cx),
             Content::Playlist(id) => self.render_playlist(*id, cx),
         };
 

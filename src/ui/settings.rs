@@ -1,0 +1,292 @@
+//! 設定画面
+
+use gpui::{
+    AnimationExt, AnyElement, Context, Div, FontWeight, SharedString, SpringAnimation, Stateful,
+    Task, div, prelude::*, px,
+};
+
+use super::{Root, components::*, playlist::Dialog};
+use crate::{
+    theme::{self, DEFAULT_SEED, Theme},
+    tools,
+};
+
+const IMAGE_CACHE_CHOICES: [usize; 3] = [48, 96, 192];
+
+#[derive(Clone, Copy)]
+enum Toggle {
+    Radio,
+    History,
+    Color,
+    Lrclib,
+    Reshuffle,
+}
+
+impl Root {
+    fn toggle_setting(&mut self, toggle: Toggle, cx: &mut Context<Self>) {
+        let settings = &mut self.library.settings;
+        let value = match toggle {
+            Toggle::Radio => &mut settings.radio,
+            Toggle::History => &mut settings.history,
+            Toggle::Color => &mut settings.artwork_color,
+            Toggle::Lrclib => &mut settings.lrclib,
+            Toggle::Reshuffle => &mut settings.reshuffle_home,
+        };
+        *value = !*value;
+        let on = *value;
+        self.library.save();
+        // 再生中の曲にもすぐ反映する
+        match toggle {
+            Toggle::Radio if on => self.extend_queue(cx),
+            Toggle::Radio => self.radio_task = Task::ready(()),
+            Toggle::Color if on => {
+                if let Some(track) = self.queue.current().cloned() {
+                    self.update_color(&track, cx);
+                }
+            }
+            Toggle::Color => {
+                self.color_task = Task::ready(());
+                self.theme = Theme::from_seed(DEFAULT_SEED);
+            }
+            Toggle::Lrclib => {
+                self.api.clear_lyrics();
+                self.lyrics_id.clear();
+                self.load_lyrics(cx);
+            }
+            Toggle::History | Toggle::Reshuffle => {}
+        }
+        cx.notify();
+    }
+
+    fn set_image_cache(&mut self, megabytes: usize, cx: &mut Context<Self>) {
+        self.library.settings.image_cache_mb = megabytes;
+        self.library.save();
+        cx.notify();
+    }
+
+    fn update_tools(&mut self, cx: &mut Context<Self>) {
+        self.notify_message("yt-dlpとDenoの更新を確認しています", cx);
+        cx.spawn(async move |this, cx| {
+            let message = match tools::ensure(true).await {
+                Ok(_) => "yt-dlpとDenoは最新です".into(),
+                Err(e) => format!("更新できません: {e:#}"),
+            };
+            let _ = this.update(cx, |this, cx| this.notify_message(message, cx));
+        })
+        .detach();
+    }
+
+    pub(super) fn render_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = &self.theme;
+        let settings = &self.library.settings;
+
+        let choices = div()
+            .flex()
+            .gap(px(2.))
+            .children(IMAGE_CACHE_CHOICES.map(|mb| {
+                let selected = settings.image_cache_mb == mb;
+                pressable(("image-cache", mb), 20., 8.)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .h(px(40.))
+                    .px_4()
+                    .cursor_pointer()
+                    .bg(if selected {
+                        t.primary
+                    } else {
+                        t.secondary_container
+                    })
+                    .text_color(if selected {
+                        t.on_primary
+                    } else {
+                        t.on_secondary_container
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_image_cache(mb, cx)))
+                    .child(format!("{mb}MB"))
+            }));
+        let action = |id: &'static str, icon: &str, label: &'static str| {
+            button(id, icon, label, ButtonStyle::Tonal, t)
+        };
+
+        let sections = [
+            (
+                "再生",
+                vec![
+                    self.switch_row(
+                        Toggle::Radio,
+                        settings.radio,
+                        "関連曲を自動で追加",
+                        "キューの残りが少なくなったら関連する曲を足す",
+                        cx,
+                    ),
+                    self.switch_row(
+                        Toggle::History,
+                        settings.history,
+                        "再生履歴を記録",
+                        "最近再生した曲とクイックピックに使う",
+                        cx,
+                    ),
+                ],
+            ),
+            (
+                "表示",
+                vec![
+                    self.switch_row(
+                        Toggle::Color,
+                        settings.artwork_color,
+                        "ジャケットに合わせて配色を変える",
+                        "再生中の曲の画像から色を選ぶ",
+                        cx,
+                    ),
+                    self.switch_row(
+                        Toggle::Reshuffle,
+                        settings.reshuffle_home,
+                        "ホームを開くたびに選び直す",
+                        "オフの場合は30分間同じ内容を表示する",
+                        cx,
+                    ),
+                ],
+            ),
+            (
+                "歌詞",
+                vec![self.switch_row(
+                    Toggle::Lrclib,
+                    settings.lrclib,
+                    "LRCLIBの同期歌詞を使う",
+                    "曲名やアーティスト名をLRCLIBへ送る。オフの場合はYouTube Musicの歌詞を使う",
+                    cx,
+                )],
+            ),
+            (
+                "データ",
+                vec![
+                    setting_row("画像キャッシュの上限", "大きいほど再取得が減る", t).child(choices),
+                    setting_row(
+                        "取得した情報のキャッシュ",
+                        "ページと歌詞を取り直せるようにする",
+                        t,
+                    )
+                    .child(action("clear-cache", "delete", "消去").on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.api.clear_cache();
+                            this.notify_message("キャッシュを消去しました", cx);
+                        }),
+                    )),
+                    setting_row("再生履歴", "最近再生した曲をすべて削除する", t).child(
+                        action("clear-history", "delete", "消去").on_click(cx.listener(
+                            |this, _, window, cx| {
+                                this.open_dialog(Dialog::ClearHistory, window, cx);
+                            },
+                        )),
+                    ),
+                    setting_row("yt-dlpとDeno", "再生できない曲がある場合に試す", t).child(
+                        action("update-tools", "repeat", "更新を確認")
+                            .on_click(cx.listener(|this, _, _, cx| this.update_tools(cx))),
+                    ),
+                ],
+            ),
+        ];
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_8()
+            .max_w(px(720.))
+            .children(sections.map(|(title, rows)| {
+                let last = rows.len() - 1;
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(headline(title))
+                    .child(div().flex().flex_col().gap(px(2.)).children(
+                        rows.into_iter().enumerate().map(|(i, row)| {
+                            row.rounded(px(4.))
+                                .when(i == 0, |el| el.rounded_t(px(20.)))
+                                .when(i == last, |el| el.rounded_b(px(20.)))
+                        }),
+                    ))
+            }))
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(t.on_surface_variant)
+                    .child(concat!("aburio ", env!("CARGO_PKG_VERSION"))),
+            )
+            .into_any_element()
+    }
+
+    /// 行全体を押して切り替える
+    fn switch_row(
+        &self,
+        toggle: Toggle,
+        on: bool,
+        title: &'static str,
+        description: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let t = &self.theme;
+        let (track, border, thumb) = if on {
+            (t.primary, t.primary, t.on_primary)
+        } else {
+            (
+                t.surface_container_highest,
+                t.on_surface_variant,
+                t.on_surface_variant,
+            )
+        };
+        let switch = div()
+            .relative()
+            .flex_none()
+            .w(px(52.))
+            .h(px(32.))
+            .rounded(px(16.))
+            .border_2()
+            .border_color(border)
+            .bg(track)
+            .child(div().absolute().bg(thumb).with_spring(
+                SharedString::from(format!("switch-{title}")),
+                SpringAnimation::new(theme::spatial_fast()).to(if on { 1. } else { 0. }),
+                |el, v: f32| {
+                    // つまみはオンで大きくなる
+                    let size = 16. + 8. * v;
+                    el.size(px(size))
+                        .rounded(px(size / 2.))
+                        .top(px((28. - size) / 2.))
+                        .left(px(6. - 4. * v + 20. * v))
+                },
+            ));
+        setting_row(title, description, t)
+            .cursor_pointer()
+            .hover(|s| s.bg(t.surface_container_high))
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_setting(toggle, cx)))
+            .child(switch)
+    }
+}
+
+fn setting_row(title: &'static str, description: &'static str, t: &Theme) -> Stateful<Div> {
+    div()
+        .id(title)
+        .flex()
+        .items_center()
+        .gap_4()
+        .min_h(px(72.))
+        .px_4()
+        .py_3()
+        .bg(t.surface_container)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .child(div().font_weight(FontWeight::BOLD).child(title))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(t.on_surface_variant)
+                        .child(description),
+                ),
+        )
+}

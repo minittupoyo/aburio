@@ -14,6 +14,7 @@ pub(super) enum Dialog {
     Add(Box<Track>),
     Rename(u64),
     Delete(u64),
+    ClearHistory,
 }
 
 struct DraggedTrack {
@@ -58,7 +59,7 @@ impl Root {
         self.name_input.update(cx, |input, cx| {
             input.set_text(&name.unwrap_or_default(), window, cx)
         });
-        if matches!(dialog, Dialog::Delete(_)) {
+        if matches!(dialog, Dialog::Delete(_) | Dialog::ClearHistory) {
             window.focus(&self.focus, cx);
         } else {
             window.focus(&self.name_input.focus_handle(cx), cx);
@@ -442,6 +443,19 @@ impl Root {
                     .text_color(t.on_surface_variant)
                     .child(format!("「{name}」を削除します。元に戻せません。"));
                 ("プレイリストを削除".into(), body, delete)
+            }
+            Dialog::ClearHistory => {
+                let delete = button("dialog-delete", "delete", "消去", ButtonStyle::Filled, t)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.library.history.clear();
+                        this.library.save();
+                        this.close_dialog(window, cx);
+                        this.notify_message("再生履歴を消去しました", cx);
+                    }));
+                let body = div()
+                    .text_color(t.on_surface_variant)
+                    .child("再生履歴をすべて消去します。元に戻せません。");
+                ("再生履歴を消去".into(), body, delete)
             }
         };
 

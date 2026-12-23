@@ -6,6 +6,7 @@ mod menu;
 mod pages;
 mod player_bar;
 mod playlist;
+mod settings;
 
 use std::{
     cell::Cell,
@@ -51,6 +52,7 @@ pub enum Route {
     Genre(String, String),
     Collection(CardKind, String),
     Playlist(u64),
+    Settings,
 }
 
 pub enum Content {
@@ -63,6 +65,7 @@ pub enum Content {
     Genre(Vec<Shelf>),
     Collection(Box<Collection>),
     Playlist(u64),
+    Settings,
 }
 
 pub struct Page {
@@ -291,12 +294,16 @@ impl Root {
         let local = match route {
             Route::Library => Some(Content::Library),
             Route::Playlist(id) => Some(Content::Playlist(id)),
+            Route::Settings => Some(Content::Settings),
             _ => None,
         };
         if let Some(content) = local {
             page.content = content;
             cx.notify();
             return;
+        }
+        if route == Route::Home && self.library.settings.reshuffle_home {
+            self.api.clear_home();
         }
         let api = self.api.clone();
         let seeds = quick::seeds(&self.library.history, &self.library.likes);
@@ -310,7 +317,7 @@ impl Root {
                     .collection(kind, id)
                     .await
                     .map(|c| Content::Collection(Box::new(c))),
-                Route::Library | Route::Playlist(_) => unreachable!(),
+                Route::Library | Route::Playlist(_) | Route::Settings => unreachable!(),
             };
             let content = content.unwrap_or_else(|e| Content::Error(format!("{e:#}")));
             let _ = this.update(cx, |this, cx| {
@@ -395,7 +402,9 @@ impl Root {
                 });
                 match result {
                     Ok(()) => {
-                        if let Some(track) = this.queue.current().cloned() {
+                        if let Some(track) = this.queue.current().cloned()
+                            && this.library.settings.history
+                        {
                             this.library.record(&track);
                         }
                     }
@@ -444,6 +453,9 @@ impl Root {
 
     /// キューの残りが少なければラジオで補充する
     fn extend_queue(&mut self, cx: &mut Context<Self>) {
+        if !self.library.settings.radio {
+            return;
+        }
         if self.queue.tracks.len() > self.queue.index + 2 {
             return;
         }
@@ -465,7 +477,7 @@ impl Root {
 
     fn update_color(&mut self, track: &Track, cx: &mut Context<Self>) {
         let url = crate::model::resize_thumb(&track.thumb, 120);
-        if url.is_empty() {
+        if url.is_empty() || !self.library.settings.artwork_color {
             return;
         }
         self.color_task = cx.spawn(async move |this, cx| {
@@ -511,7 +523,12 @@ impl Root {
             return;
         };
         self.lyrics = Lyrics::Loading;
-        let fetch = lyrics::fetch(self.api.clone(), track, self.duration);
+        let fetch = lyrics::fetch(
+            self.api.clone(),
+            track,
+            self.duration,
+            self.library.settings.lrclib,
+        );
         self.lyrics_task = cx.spawn(async move |this, cx| {
             let result = fetch.await;
             let _ = this.update(cx, |this, cx| {
@@ -776,7 +793,9 @@ impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_lyrics(window);
         self.follow_shelves(window);
-        self.images.update(cx, |images, cx| images.trim(window, cx));
+        let budget = self.library.settings.image_cache_mb * 1024 * 1024;
+        self.images
+            .update(cx, |images, cx| images.trim(budget, window, cx));
         let t = &self.theme;
         div()
             .image_cache(self.images.clone())

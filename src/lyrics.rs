@@ -382,12 +382,12 @@ async fn lookup(
     Ok(best_index(&found, duration).map(|i| found.swap_remove(i)))
 }
 
-pub async fn fetch(api: Api, track: Track, duration: f64) -> Result<Lyrics> {
+pub async fn fetch(api: Api, track: Track, duration: f64, lrclib: bool) -> Result<Lyrics> {
     if let Some(lyrics) = api.cached_lyrics(&track.id) {
         return Ok(lyrics);
     }
     let id = track.id.clone();
-    let (lyrics, complete) = fetch_remote(api.clone(), track, duration).await?;
+    let (lyrics, complete) = fetch_remote(api.clone(), track, duration, lrclib).await?;
     // LRCLIBの失敗や歌詞なしは次の表示で取り直す
     if complete && !matches!(lyrics, Lyrics::Missing) {
         api.cache_lyrics(id, lyrics.clone());
@@ -396,12 +396,21 @@ pub async fn fetch(api: Api, track: Track, duration: f64) -> Result<Lyrics> {
 }
 
 /// 2つ目はLRCLIBへの問い合わせが成功したか
-async fn fetch_remote(api: Api, track: Track, duration: f64) -> Result<(Lyrics, bool)> {
+async fn fetch_remote(
+    api: Api,
+    track: Track,
+    duration: f64,
+    lrclib: bool,
+) -> Result<(Lyrics, bool)> {
     let title = track.title;
     let artists = track.artists.into_iter().map(|a| a.name).collect();
     let album = track.album.map(|a| a.name).unwrap_or_default();
     let duration = (duration > 0.0).then_some(duration);
-    let record = net::run(lookup(title, artists, album, duration)).await;
+    let record = if lrclib {
+        net::run(lookup(title, artists, album, duration)).await
+    } else {
+        Ok(None)
+    };
     let complete = record.is_ok();
     let record = record.unwrap_or_else(|e| {
         eprintln!("LRCLIBから取得できません: {e:#}");

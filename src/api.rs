@@ -175,6 +175,22 @@ impl Api {
         self.cache.lyrics.get(&video_id.to_string())
     }
 
+    pub fn clear_lyrics(&self) {
+        self.cache.lyrics.clear();
+    }
+
+    pub fn clear_home(&self) {
+        self.cache.home.clear();
+    }
+
+    pub fn clear_cache(&self) {
+        self.clear_lyrics();
+        self.clear_home();
+        self.cache.explore.clear();
+        self.cache.genres.clear();
+        self.cache.collections.clear();
+    }
+
     pub fn cache_lyrics(&self, video_id: String, lyrics: Lyrics) {
         self.cache.lyrics.insert(video_id, lyrics);
     }

@@ -33,6 +33,10 @@ impl<K: PartialEq, V: Clone> Cache<K, V> {
         Some(value)
     }
 
+    pub fn clear(&self) {
+        self.entries.lock().unwrap().clear();
+    }
+
     pub fn insert(&self, key: K, value: V) {
         let mut entries = self.entries.lock().unwrap();
         entries.retain(|(k, ..)| *k != key);

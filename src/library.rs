@@ -36,7 +36,32 @@ impl Playlist {
 
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
+pub struct Settings {
+    pub radio: bool,
+    pub history: bool,
+    pub artwork_color: bool,
+    pub lrclib: bool,
+    pub reshuffle_home: bool,
+    pub image_cache_mb: usize,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            radio: true,
+            history: true,
+            artwork_color: true,
+            lrclib: true,
+            reshuffle_home: false,
+            image_cache_mb: 96,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(default)]
 pub struct Library {
+    pub settings: Settings,
     pub likes: Vec<Track>,
     pub history: Vec<Track>,
     pub volume: f32,
@@ -46,6 +71,7 @@ pub struct Library {
 impl Default for Library {
     fn default() -> Self {
         Self {
+            settings: Settings::default(),
             likes: Vec::new(),
             history: Vec::new(),
             volume: 0.8,
