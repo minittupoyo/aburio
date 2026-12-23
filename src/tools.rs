@@ -178,7 +178,9 @@ async fn install(update: bool) -> Result<Tools> {
         None => {
             let dir = bin_dir().join("yt-dlp-dist");
             if installed_ytdlp(&dir).is_none() {
-                install_ytdlp(&dir).await.context("yt-dlpの取得に失敗")?;
+                install_ytdlp(&dir)
+                    .await
+                    .context("yt-dlpの取得に失敗しました")?;
                 // 以前の単一ファイル版を消す
                 let _ = std::fs::remove_file(bin_dir().join(exe("yt-dlp")));
             } else if (update || is_stale(&dir.join(MARKER)))
@@ -195,7 +197,9 @@ async fn install(update: bool) -> Result<Tools> {
         None => {
             let path = bin_dir().join(exe("deno"));
             if !path.exists() {
-                install_deno(&path).await.context("Denoの取得に失敗")?;
+                install_deno(&path)
+                    .await
+                    .context("Denoの取得に失敗しました")?;
             }
             path
         }

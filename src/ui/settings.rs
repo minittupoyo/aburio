@@ -116,15 +116,15 @@ impl Root {
                     self.switch_row(
                         Toggle::Radio,
                         settings.radio,
-                        "関連曲を自動で追加",
-                        "キューの残りが少なくなったら関連する曲を足す",
+                        "関連曲の自動追加",
+                        "キューの残りが少なくなると、関連する曲を追加します",
                         cx,
                     ),
                     self.switch_row(
                         Toggle::History,
                         settings.history,
-                        "再生履歴を記録",
-                        "最近再生した曲とクイックピックに使う",
+                        "再生履歴の記録",
+                        "最近再生した曲の一覧とクイックピックに使います",
                         cx,
                     ),
                 ],
@@ -135,15 +135,15 @@ impl Root {
                     self.switch_row(
                         Toggle::Color,
                         settings.artwork_color,
-                        "ジャケットに合わせて配色を変える",
-                        "再生中の曲の画像から色を選ぶ",
+                        "ジャケットに合わせた配色",
+                        "再生中の曲のジャケットから配色を作ります",
                         cx,
                     ),
                     self.switch_row(
                         Toggle::Reshuffle,
                         settings.reshuffle_home,
-                        "ホームを開くたびに選び直す",
-                        "オフの場合は30分間同じ内容を表示する",
+                        "ホームを毎回更新",
+                        "オフの場合、30分間は同じ内容を表示します",
                         cx,
                     ),
                 ],
@@ -153,18 +153,18 @@ impl Root {
                 vec![self.switch_row(
                     Toggle::Lrclib,
                     settings.lrclib,
-                    "LRCLIBの同期歌詞を使う",
-                    "曲名やアーティスト名をLRCLIBへ送る。オフの場合はYouTube Musicの歌詞を使う",
+                    "LRCLIBの同期歌詞",
+                    "曲名やアーティスト名をLRCLIBに送信します。オフの場合はYouTube Musicの歌詞を表示します",
                     cx,
                 )],
             ),
             (
                 "データ",
                 vec![
-                    setting_row("画像キャッシュの上限", "大きいほど再取得が減る", t).child(choices),
+                    setting_row("画像キャッシュの上限", "大きくすると、画像の再読み込みが減ります", t).child(choices),
                     setting_row(
                         "取得した情報のキャッシュ",
-                        "ページと歌詞を取り直せるようにする",
+                        "ページと歌詞を次の表示で取得し直します",
                         t,
                     )
                     .child(action("clear-cache", "delete", "消去").on_click(
@@ -173,14 +173,14 @@ impl Root {
                             this.notify_message("キャッシュを消去しました", cx);
                         }),
                     )),
-                    setting_row("再生履歴", "最近再生した曲をすべて削除する", t).child(
+                    setting_row("再生履歴", "最近再生した曲の一覧をすべて消去します", t).child(
                         action("clear-history", "delete", "消去").on_click(cx.listener(
                             |this, _, window, cx| {
                                 this.open_dialog(Dialog::ClearHistory, window, cx);
                             },
                         )),
                     ),
-                    setting_row("yt-dlpとDeno", "再生できない曲がある場合に試す", t).child(
+                    setting_row("yt-dlpとDeno", "曲を再生できない場合は、更新を確認してください", t).child(
                         action("update-tools", "repeat", "更新を確認")
                             .on_click(cx.listener(|this, _, _, cx| this.update_tools(cx))),
                     ),
