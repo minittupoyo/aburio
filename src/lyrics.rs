@@ -15,7 +15,7 @@ const TOLERANCE: f64 = 3.0;
 /// アーティスト名を照合できない場合の長さの差(秒)
 const STRICT_TOLERANCE: f64 = 2.0;
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Line {
     pub time: f64,
     pub text: String,
@@ -36,6 +36,7 @@ impl Source {
     }
 }
 
+#[derive(Clone)]
 pub enum Lyrics {
     Loading,
     Synced(Vec<Line>),
@@ -382,35 +383,50 @@ async fn lookup(
 }
 
 pub async fn fetch(api: Api, track: Track, duration: f64) -> Result<Lyrics> {
+    if let Some(lyrics) = api.cached_lyrics(&track.id) {
+        return Ok(lyrics);
+    }
+    let id = track.id.clone();
+    let (lyrics, complete) = fetch_remote(api.clone(), track, duration).await?;
+    // LRCLIBの失敗や歌詞なしは次の表示で取り直す
+    if complete && !matches!(lyrics, Lyrics::Missing) {
+        api.cache_lyrics(id, lyrics.clone());
+    }
+    Ok(lyrics)
+}
+
+/// 2つ目はLRCLIBへの問い合わせが成功したか
+async fn fetch_remote(api: Api, track: Track, duration: f64) -> Result<(Lyrics, bool)> {
     let title = track.title;
     let artists = track.artists.into_iter().map(|a| a.name).collect();
     let album = track.album.map(|a| a.name).unwrap_or_default();
     let duration = (duration > 0.0).then_some(duration);
-    let record = net::run(lookup(title, artists, album, duration))
-        .await
-        .unwrap_or_else(|e| {
-            eprintln!("LRCLIBから取得できません: {e:#}");
-            None
-        });
+    let record = net::run(lookup(title, artists, album, duration)).await;
+    let complete = record.is_ok();
+    let record = record.unwrap_or_else(|e| {
+        eprintln!("LRCLIBから取得できません: {e:#}");
+        None
+    });
 
     let mut plain = None;
     if let Some(record) = record {
         if record.instrumental {
-            return Ok(Lyrics::Instrumental);
+            return Ok((Lyrics::Instrumental, complete));
         }
         let lines = record.synced_lyrics.as_deref().map(parse_lrc);
         if let Some(lines) = lines.filter(|l| !l.is_empty()) {
-            return Ok(Lyrics::Synced(lines));
+            return Ok((Lyrics::Synced(lines), complete));
         }
         plain = record.plain_lyrics;
     }
     let youtube = api.lyrics(track.id).await;
-    Ok(match (youtube, plain) {
+    let lyrics = match (youtube, plain) {
         (Ok(Some(text)), _) => Lyrics::Plain(text, Source::YoutubeMusic),
         (_, Some(text)) => Lyrics::Plain(text, Source::Lrclib),
         (Ok(None), None) => Lyrics::Missing,
         (Err(e), None) => return Err(e),
-    })
+    };
+    Ok((lyrics, complete))
 }
 
 #[cfg(test)]

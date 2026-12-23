@@ -1,3 +1,5 @@
+use std::{sync::Arc, time::Duration};
+
 use anyhow::Result;
 use futures::future::join_all;
 use rustypipe::{
@@ -7,6 +9,8 @@ use rustypipe::{
 };
 
 use crate::{
+    cache::Cache,
+    lyrics::Lyrics,
     model::{Card, CardKind, Genre, Link, Shelf, Track, format_count, resize_thumb},
     net, quick,
 };
@@ -18,6 +22,7 @@ pub struct SearchResults {
     pub shelves: Vec<Shelf>,
 }
 
+#[derive(Clone)]
 pub struct Collection {
     pub kind: CardKind,
     pub title: String,
@@ -28,18 +33,47 @@ pub struct Collection {
     pub shelves: Vec<Shelf>,
 }
 
+#[derive(Clone)]
 pub struct Explore {
     pub genres: Vec<Genre>,
     pub shelves: Vec<Shelf>,
 }
 
+#[derive(Clone)]
 pub struct Home {
     pub quick: Vec<Track>,
     pub shelves: Vec<Shelf>,
 }
 
+const PAGE_TTL: Duration = Duration::from_secs(30 * 60);
+const COLLECTION_TTL: Duration = Duration::from_secs(10 * 60);
+
+struct Caches {
+    home: Cache<(), Home>,
+    explore: Cache<(), Explore>,
+    genres: Cache<String, Vec<Shelf>>,
+    collections: Cache<(CardKind, String), Collection>,
+    /// 歌詞は変わらないので期限を設けない
+    lyrics: Cache<String, Lyrics>,
+}
+
+impl Default for Caches {
+    fn default() -> Self {
+        Self {
+            home: Cache::new(1, PAGE_TTL),
+            explore: Cache::new(1, PAGE_TTL),
+            genres: Cache::new(20, PAGE_TTL),
+            collections: Cache::new(20, COLLECTION_TTL),
+            lyrics: Cache::new(50, Duration::MAX),
+        }
+    }
+}
+
 #[derive(Clone)]
-pub struct Api(RustyPipe);
+pub struct Api {
+    client: RustyPipe,
+    cache: Arc<Caches>,
+}
 
 fn thumb(list: &[Thumbnail]) -> String {
     list.iter()
@@ -127,15 +161,29 @@ impl Api {
             .lang(Language::Ja)
             .country(Country::Jp)
             .build()?;
-        Ok(Self(client))
+        Ok(Self {
+            client,
+            cache: Default::default(),
+        })
     }
 
     fn q(&self) -> RustyPipeQuery {
-        self.0.query()
+        self.client.query()
+    }
+
+    pub fn cached_lyrics(&self, video_id: &str) -> Option<Lyrics> {
+        self.cache.lyrics.get(&video_id.to_string())
+    }
+
+    pub fn cache_lyrics(&self, video_id: String, lyrics: Lyrics) {
+        self.cache.lyrics.insert(video_id, lyrics);
     }
 
     /// `seeds`はクイックピックの起点にする曲
     pub async fn home(self, seeds: Vec<String>) -> Result<Home> {
+        if let Some(home) = self.cache.home.get(&()) {
+            return Ok(home);
+        }
         net::run(async move {
             let q = self.q();
             // 取得に失敗したラジオは除いて混ぜる
@@ -146,6 +194,8 @@ impl Api {
                 radios
             );
             let charts = charts?;
+            // 一部が失敗した結果は次の表示で取り直す
+            let complete = radios.iter().all(Result::is_ok);
             let radios = radios.into_iter().flatten().map(|p| tracks(p.items));
             let mut quick = quick::mix(radios.collect(), &seeds);
             if quick.is_empty()
@@ -162,19 +212,26 @@ impl Api {
                     charts.artists.into_iter().map(artist_card),
                 ),
             ];
-            Ok(Home {
+            let home = Home {
                 quick,
                 shelves: shelves.into_iter().flatten().collect(),
-            })
+            };
+            if complete {
+                self.cache.home.insert((), home.clone());
+            }
+            Ok(home)
         })
         .await
     }
 
     pub async fn explore(self) -> Result<Explore> {
+        if let Some(explore) = self.cache.explore.get(&()) {
+            return Ok(explore);
+        }
         net::run(async move {
             let q = self.q();
             let (genres, albums) = tokio::join!(q.music_genres(), q.music_new_albums());
-            Ok(Explore {
+            let explore = Explore {
                 genres: genres?
                     .into_iter()
                     .map(|g| Genre {
@@ -186,19 +243,26 @@ impl Api {
                 shelves: shelf("新着アルバム", albums?.into_iter().map(album_card))
                     .into_iter()
                     .collect(),
-            })
+            };
+            self.cache.explore.insert((), explore.clone());
+            Ok(explore)
         })
         .await
     }
 
     pub async fn genre(self, id: String) -> Result<Vec<Shelf>> {
+        if let Some(shelves) = self.cache.genres.get(&id) {
+            return Ok(shelves);
+        }
         net::run(async move {
-            let genre = self.q().music_genre(id).await?;
-            Ok(genre
+            let genre = self.q().music_genre(&id).await?;
+            let shelves: Vec<_> = genre
                 .sections
                 .into_iter()
                 .filter_map(|s| shelf(&s.name, s.playlists.into_iter().map(playlist_card)))
-                .collect())
+                .collect();
+            self.cache.genres.insert(id, shelves.clone());
+            Ok(shelves)
         })
         .await
     }
@@ -232,9 +296,13 @@ impl Api {
     }
 
     pub async fn collection(self, kind: CardKind, id: String) -> Result<Collection> {
+        let key = (kind, id.clone());
+        if let Some(collection) = self.cache.collections.get(&key) {
+            return Ok(collection);
+        }
         net::run(async move {
             let q = self.q();
-            Ok(match kind {
+            let collection = match kind {
                 CardKind::Album => {
                     let a = q.music_album(id).await?;
                     let cover = thumb(&a.cover);
@@ -299,7 +367,9 @@ impl Api {
                         shelves: shelves.into_iter().flatten().collect(),
                     }
                 }
-            })
+            };
+            self.cache.collections.insert(key, collection.clone());
+            Ok(collection)
         })
         .await
     }

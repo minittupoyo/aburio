@@ -39,6 +39,9 @@ use crate::{
     tools,
 };
 
+/// 戻る用に保持するページ数
+const MAX_PAGES: usize = 20;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Route {
     Home,
@@ -255,6 +258,10 @@ impl Root {
     pub fn navigate(&mut self, route: Route, cx: &mut Context<Self>) {
         if self.pages.last().is_some_and(|p| p.route == route) {
             return;
+        }
+        // 先頭はナビゲーションレールの選択に使うので残す
+        if self.pages.len() >= MAX_PAGES {
+            self.pages.remove(1);
         }
         self.next_page_id += 1;
         self.pages.push(Page {

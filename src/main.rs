@@ -3,6 +3,7 @@
 
 mod api;
 mod assets;
+mod cache;
 mod input;
 mod library;
 mod lyrics;
