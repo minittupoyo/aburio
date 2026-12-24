@@ -23,6 +23,13 @@ impl Track {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Artist {
+    pub id: String,
+    pub name: String,
+    pub thumb: String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum CardKind {
     Album,

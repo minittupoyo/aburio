@@ -5,7 +5,11 @@ use gpui::{
     Window, div, prelude::*, px,
 };
 
-use super::{Root, Route, components::*, pages::CARD_SIZE};
+use super::{
+    Root, Route,
+    components::*,
+    pages::{CARD_SIZE, ListKind},
+};
 use crate::{library::Playlist, model::Track};
 
 pub(super) enum Dialog {
@@ -326,7 +330,12 @@ impl Root {
                             .child("曲の追加ボタンからこのプレイリストに追加できます"),
                     )
                 } else {
-                    el.child(self.track_list("playlist", &playlist.tracks, Some(id), cx))
+                    el.child(self.track_list(
+                        "playlist",
+                        &playlist.tracks,
+                        ListKind::Playlist(id),
+                        cx,
+                    ))
                 }
             })
             .into_any_element()

@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::Track;
+use crate::model::{Artist, Track};
 
 const HISTORY_LIMIT: usize = 100;
 
@@ -64,6 +64,7 @@ pub struct Library {
     pub settings: Settings,
     pub likes: Vec<Track>,
     pub history: Vec<Track>,
+    pub artists: Vec<Artist>,
     pub volume: f32,
     pub playlists: Vec<Playlist>,
 }
@@ -74,6 +75,7 @@ impl Default for Library {
             settings: Settings::default(),
             likes: Vec::new(),
             history: Vec::new(),
+            artists: Vec::new(),
             volume: 0.8,
             playlists: Vec::new(),
         }
@@ -124,6 +126,18 @@ impl Library {
         self.save();
     }
 
+    pub fn is_favorite_artist(&self, id: &str) -> bool {
+        self.artists.iter().any(|a| a.id == id)
+    }
+
+    pub fn toggle_artist(&mut self, artist: Artist) {
+        if self.is_favorite_artist(&artist.id) {
+            self.artists.retain(|a| a.id != artist.id);
+        } else {
+            self.artists.insert(0, artist);
+        }
+    }
+
     pub fn playlist(&self, id: u64) -> Option<&Playlist> {
         self.playlists.iter().find(|p| p.id == id)
     }
@@ -147,6 +161,10 @@ impl Library {
         self.history.insert(0, track.clone());
         self.history.truncate(HISTORY_LIMIT);
         self.save();
+    }
+
+    pub fn remove_history(&mut self, id: &str) {
+        self.history.retain(|t| t.id != id);
     }
 }
 
@@ -188,8 +206,36 @@ mod tests {
     }
 
     #[test]
+    fn removes_one_track_from_history() {
+        let mut library = Library::default();
+        for id in ["a", "b", "c"] {
+            library.history.push(Track {
+                id: id.into(),
+                ..Default::default()
+            });
+        }
+        library.remove_history("b");
+        let ids: String = library.history.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, "ac");
+    }
+
+    #[test]
+    fn toggles_favorite_artists() {
+        let mut library = Library::default();
+        let artist = Artist {
+            id: "a".into(),
+            ..Default::default()
+        };
+        library.toggle_artist(artist.clone());
+        assert!(library.is_favorite_artist("a"));
+        library.toggle_artist(artist);
+        assert!(library.artists.is_empty());
+    }
+
+    #[test]
     fn loads_library_without_playlists() {
         let library: Library = serde_json::from_str(r#"{"volume":0.5}"#).unwrap();
         assert!(library.playlists.is_empty());
+        assert!(library.artists.is_empty());
     }
 }

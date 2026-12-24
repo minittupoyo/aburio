@@ -52,6 +52,8 @@ install -Dm644 assets/app/aburio.svg ~/.local/share/icons/hicolor/scalable/apps/
 
 曲を右クリックすると、次に再生、キューやプレイリストへの追加、アルバムやアーティストへの移動などを選べる。
 
+アーティストのページでお気に入りに追加すると、ライブラリに表示される。再生履歴はライブラリから1曲ずつ削除できる。
+
 OSの「再生中」表示とメディアキーに対応する(LinuxはMPRIS、WindowsはSMTC、macOSはNow Playing)。ウィンドウ内のキー操作は次のとおり。
 
 | キー | 動作 |
