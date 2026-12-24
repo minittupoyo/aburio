@@ -55,6 +55,10 @@ pub struct Settings {
     pub reshuffle_home: bool,
     pub hide_videos: bool,
     pub image_cache_mb: usize,
+    /// 空ならスクロブルしない
+    pub listenbrainz_token: String,
+    /// 空なら公式サーバー
+    pub listenbrainz_url: String,
 }
 
 impl Default for Settings {
@@ -67,6 +71,8 @@ impl Default for Settings {
             reshuffle_home: false,
             hide_videos: false,
             image_cache_mb: 96,
+            listenbrainz_token: String::new(),
+            listenbrainz_url: String::new(),
         }
     }
 }

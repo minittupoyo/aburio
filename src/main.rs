@@ -6,6 +6,7 @@ mod assets;
 mod cache;
 mod input;
 mod library;
+mod listenbrainz;
 mod lyrics;
 mod media;
 mod model;

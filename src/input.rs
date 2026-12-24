@@ -101,6 +101,11 @@ impl TextInput {
         self.replace_text_in_range(None, text, window, cx);
     }
 
+    pub fn set_placeholder(&mut self, placeholder: &'static str, cx: &mut Context<Self>) {
+        self.placeholder = placeholder.into();
+        cx.notify();
+    }
+
     pub fn is_empty(&self) -> bool {
         self.content.is_empty()
     }

@@ -10,7 +10,7 @@ use super::{
     components::*,
     pages::{CARD_SIZE, ListKind},
 };
-use crate::{library::Playlist, model::Track};
+use crate::{library::Playlist, listenbrainz, model::Track};
 
 pub(super) enum Dialog {
     Create,
@@ -19,6 +19,8 @@ pub(super) enum Dialog {
     Rename(u64),
     Delete(u64),
     ClearHistory,
+    ListenBrainzToken,
+    ListenBrainzUrl,
 }
 
 struct DraggedTrack {
@@ -56,12 +58,21 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let name = match dialog {
+        let settings = &self.library.settings;
+        let text = match dialog {
             Dialog::Rename(id) => self.library.playlist(id).map(|p| p.name.clone()),
+            Dialog::ListenBrainzToken => Some(settings.listenbrainz_token.clone()),
+            Dialog::ListenBrainzUrl => Some(settings.listenbrainz_url.clone()),
             _ => None,
         };
+        let placeholder = match dialog {
+            Dialog::ListenBrainzToken => "ユーザートークン",
+            Dialog::ListenBrainzUrl => listenbrainz::DEFAULT_URL,
+            _ => "新しいプレイリストの名前",
+        };
         self.name_input.update(cx, |input, cx| {
-            input.set_text(&name.unwrap_or_default(), window, cx)
+            input.set_placeholder(placeholder, cx);
+            input.set_text(&text.unwrap_or_default(), window, cx)
         });
         if matches!(dialog, Dialog::Delete(_) | Dialog::ClearHistory) {
             window.focus(&self.focus, cx);
@@ -96,6 +107,10 @@ impl Root {
                 self.close_dialog(window, cx);
                 return;
             }
+            Some(dialog @ (Dialog::ListenBrainzToken | Dialog::ListenBrainzUrl)) => {
+                self.save_listenbrainz(dialog, name, window, cx);
+                return;
+            }
             other => {
                 self.dialog = other;
                 return;
@@ -107,6 +122,52 @@ impl Root {
         self.library.save();
         self.close_dialog(window, cx);
         self.notify_message(message, cx);
+    }
+
+    fn save_listenbrainz(
+        &mut self,
+        dialog: Dialog,
+        value: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(dialog, Dialog::ListenBrainzToken) {
+            self.library.settings.listenbrainz_token = value;
+        } else {
+            match listenbrainz::normalize_url(&value) {
+                Ok(url) => {
+                    self.library.settings.listenbrainz_url = if url == listenbrainz::DEFAULT_URL {
+                        String::new()
+                    } else {
+                        url
+                    };
+                }
+                Err(e) => {
+                    // 直せるようにダイアログは閉じない
+                    self.dialog = Some(dialog);
+                    self.notify_message(format!("URLが正しくありません: {e:#}"), cx);
+                    return;
+                }
+            }
+        }
+        self.library.save();
+        self.close_dialog(window, cx);
+        self.check_listenbrainz(cx);
+    }
+
+    fn check_listenbrainz(&mut self, cx: &mut Context<Self>) {
+        let Some(account) = self.listenbrainz_account() else {
+            return;
+        };
+        let validate = account.validate();
+        cx.spawn(async move |this, cx| {
+            let message = match validate.await {
+                Ok(user) => format!("ListenBrainzに接続しました: {user}"),
+                Err(e) => format!("ListenBrainzに接続できません: {e:#}"),
+            };
+            let _ = this.update(cx, |this, cx| this.notify_message(message, cx));
+        })
+        .detach();
     }
 
     fn add_to_playlist(
@@ -417,7 +478,12 @@ impl Root {
             button("dialog-submit", icon, label, ButtonStyle::Filled, t).on_click(cx.listener(
                 |this, _, window, cx| {
                     let name = this.name_input.read(cx).text().trim().to_string();
-                    if !name.is_empty() {
+                    // 空欄での保存は設定の解除
+                    let clearable = matches!(
+                        this.dialog,
+                        Some(Dialog::ListenBrainzToken | Dialog::ListenBrainzUrl)
+                    );
+                    if clearable || !name.is_empty() {
                         this.submit_name(name, window, cx);
                     }
                 },
@@ -446,6 +512,26 @@ impl Root {
             Dialog::Rename(_) => {
                 let body = div().child(name_field);
                 ("名前を変更".into(), body, submit("edit", "変更", cx))
+            }
+            Dialog::ListenBrainzToken | Dialog::ListenBrainzUrl => {
+                let (title, hint) = if matches!(dialog, Dialog::ListenBrainzToken) {
+                    (
+                        "ユーザートークン",
+                        "ListenBrainzの設定ページで確認できます。空欄で保存すると送信を停止します。",
+                    )
+                } else {
+                    (
+                        "インスタンス",
+                        "APIのURLを入力します。空欄で保存すると公式サーバーを使います。",
+                    )
+                };
+                let body = div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(div().text_color(t.on_surface_variant).child(hint))
+                    .child(name_field);
+                (title.into(), body, submit("edit", "保存", cx))
             }
             &Dialog::Delete(id) => {
                 let name = self.library.playlist(id).map_or("", |p| p.name.as_str());

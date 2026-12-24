@@ -17,7 +17,7 @@ use std::{
     collections::HashMap,
     rc::Rc,
     sync::Arc,
-    time::{Duration, Instant},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
 use futures::{StreamExt, channel::mpsc};
@@ -32,6 +32,7 @@ use crate::{
     api::{Api, Collection, Explore, Home, SearchResults},
     input::{Submitted, TextInput},
     library::{Library, listen_threshold},
+    listenbrainz,
     lyrics::{self, Lyrics},
     media::{self, Media},
     model::{CardKind, Shelf, Track},
@@ -145,6 +146,8 @@ pub struct Root {
     pub duration: f64,
     /// 現在の曲を実際に再生した秒数
     listened: f64,
+    /// 現在の曲を聞き始めたUNIX時刻
+    started_at: u64,
     /// ドラッグ中のシーク位置(0..1)
     pub seeking: Option<f32>,
     pub resolving: bool,
@@ -248,6 +251,7 @@ impl Root {
             position: 0.,
             duration: 0.,
             listened: 0.,
+            started_at: 0,
             seeking: None,
             resolving: false,
             muted: false,
@@ -773,7 +777,7 @@ impl Root {
             self.duration = duration;
         }
         if let Some(position) = self.player.position() {
-            self.count_listened(position - self.position);
+            self.count_listened(position - self.position, cx);
             self.position = position;
         }
         // 停止中もスクロールを始められるように再描画する
@@ -782,22 +786,64 @@ impl Root {
         }
     }
 
-    /// 十分に聞いた時点で履歴に記録する
-    fn count_listened(&mut self, delta: f64) {
+    /// 十分に聞いた時点で履歴への記録とスクロブルをする
+    fn count_listened(&mut self, delta: f64, cx: &mut Context<Self>) {
         // 大きな差はシークによるもの
-        if !(0. ..1.).contains(&delta) {
+        if !(0. ..1.).contains(&delta) || delta == 0. {
             return;
         }
-        let threshold = listen_threshold(self.duration);
         let before = self.listened;
         self.listened += delta;
-        if before < threshold
-            && self.listened >= threshold
+        let after = self.listened;
+        let crossed = |threshold| before < threshold && after >= threshold;
+        if before == 0. {
+            self.started_at = UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs());
+            self.scrobble(None, cx);
+        }
+        if crossed(listenbrainz::threshold(self.duration)) {
+            self.scrobble(Some(self.started_at), cx);
+        }
+        if crossed(listen_threshold(self.duration))
             && self.library.settings.history
             && let Some(track) = self.queue.current().cloned()
         {
             self.library.record(&track);
         }
+    }
+
+    pub(super) fn listenbrainz_account(&self) -> Option<listenbrainz::Account> {
+        let settings = &self.library.settings;
+        if settings.listenbrainz_token.is_empty() {
+            return None;
+        }
+        Some(listenbrainz::Account {
+            url: listenbrainz::normalize_url(&settings.listenbrainz_url).ok()?,
+            token: settings.listenbrainz_token.clone(),
+        })
+    }
+
+    /// `listened_at`がなければ再生中の通知
+    fn scrobble(&mut self, listened_at: Option<u64>, cx: &mut Context<Self>) {
+        let Some(account) = self.listenbrainz_account() else {
+            return;
+        };
+        let Some(track) = self.queue.current().cloned() else {
+            return;
+        };
+        let submit = account.submit(track, self.duration, listened_at);
+        cx.spawn(async move |this, cx| {
+            let Err(e) = submit.await else {
+                return;
+            };
+            eprintln!("ListenBrainzに送信できません: {e:#}");
+            // 再生中の通知の失敗は表示しない
+            if listened_at.is_some() {
+                let _ = this.update(cx, |this, cx| {
+                    this.notify_message(format!("スクロブルできません: {e:#}"), cx);
+                });
+            }
+        })
+        .detach();
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {

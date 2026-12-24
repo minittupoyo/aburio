@@ -7,6 +7,7 @@ use gpui::{
 
 use super::{Root, components::*, playlist::Dialog};
 use crate::{
+    listenbrainz,
     theme::{self, DEFAULT_SEED, Theme},
     tools,
 };
@@ -116,6 +117,16 @@ impl Root {
             button(id, icon, label, ButtonStyle::Tonal, t)
         };
 
+        let token = if settings.listenbrainz_token.is_empty() {
+            "設定すると、聞いた曲の情報を送信します"
+        } else {
+            "設定済みです。聞いた曲の情報を送信します"
+        };
+        let instance = if settings.listenbrainz_url.is_empty() {
+            listenbrainz::DEFAULT_URL.to_string()
+        } else {
+            settings.listenbrainz_url.clone()
+        };
         let sections = [
             (
                 "再生",
@@ -171,6 +182,15 @@ impl Root {
                     "曲名やアーティスト名をLRCLIBに送信します。オフの場合はYouTube Musicの歌詞を表示します",
                     cx,
                 )],
+            ),
+            (
+                "ListenBrainz",
+                vec![
+                    setting_row("ユーザートークン", token, t)
+                        .child(self.edit_button("listenbrainz-token", || Dialog::ListenBrainzToken, cx)),
+                    setting_row("インスタンス", instance, t)
+                        .child(self.edit_button("listenbrainz-url", || Dialog::ListenBrainzUrl, cx)),
+                ],
             ),
             (
                 "データ",
@@ -231,6 +251,17 @@ impl Root {
             .into_any_element()
     }
 
+    fn edit_button(
+        &self,
+        id: &'static str,
+        dialog: fn() -> Dialog,
+        cx: &mut Context<Self>,
+    ) -> Pressable {
+        button(id, "edit", "変更", ButtonStyle::Tonal, &self.theme).on_click(
+            cx.listener(move |this, _, window, cx| this.open_dialog(dialog(), window, cx)),
+        )
+    }
+
     /// 行全体を押して切り替える
     fn switch_row(
         &self,
@@ -279,7 +310,11 @@ impl Root {
     }
 }
 
-fn setting_row(title: &'static str, description: &'static str, t: &Theme) -> Stateful<Div> {
+fn setting_row(
+    title: &'static str,
+    description: impl Into<SharedString>,
+    t: &Theme,
+) -> Stateful<Div> {
     div()
         .id(title)
         .flex()
@@ -300,7 +335,7 @@ fn setting_row(title: &'static str, description: &'static str, t: &Theme) -> Sta
                     div()
                         .text_size(px(12.))
                         .text_color(t.on_surface_variant)
-                        .child(description),
+                        .child(description.into()),
                 ),
         )
 }

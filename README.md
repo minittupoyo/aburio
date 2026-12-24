@@ -57,6 +57,12 @@ git push origin main v<バージョン>
 
 [LRCLIB](https://lrclib.net)の同期歌詞を表示し、行を押すとその位置へ移動する。見つからない場合はYouTube Musicの歌詞を表示する。歌詞パネルを開くと、曲名、アーティスト名、アルバム名、曲の長さをLRCLIBへ送る。
 
+## スクロブル
+
+設定の「ListenBrainz」にユーザートークンを入力すると、再生中の曲と、半分か4分以上聞いた曲を[ListenBrainz](https://listenbrainz.org)へ送信する。曲名、アーティスト名、アルバム名、曲の長さ、YouTube MusicのURLを送る。
+
+「インスタンス」にAPIのURLを指定すると、互換サーバーを使える(MalojaとKoitoは`https://<ホスト>/apis/listenbrainz`)。トークンは`library.json`に平文で保存する。送信に失敗した曲は再送しない。
+
 ## 操作
 
 左の「設定」で、関連曲の自動追加、再生履歴、配色、歌詞の取得元、キャッシュなどを変更できる。
