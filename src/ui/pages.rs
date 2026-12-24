@@ -1020,7 +1020,13 @@ impl Root {
             .flex_none()
             .min_h_0()
             .overflow_hidden()
-            .child(self.render_panel(panel, cx))
+            .child(
+                self.render_panel(panel, cx)
+                    .flex_none()
+                    .w(px(340.))
+                    .when(!CUSTOM_TITLEBAR, |el| el.mt_2())
+                    .mr_2(),
+            )
             .with_spring(
                 "panel-slot",
                 SpringAnimation::new(theme::spatial_default())
@@ -1031,7 +1037,7 @@ impl Root {
             )
     }
 
-    fn render_panel(&self, panel: Panel, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn render_panel(&self, panel: Panel, cx: &mut Context<Self>) -> Div {
         let t = &self.theme;
         // M3 Expressiveのconnected button group
         let tab = |id: &'static str, label: &'static str, value: Panel, cx: &mut Context<Self>| {
@@ -1057,7 +1063,7 @@ impl Root {
                 .font_weight(FontWeight::BOLD)
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    if this.panel != Some(value) {
+                    if this.visible_panel() != Some(value) {
                         this.toggle_panel(value, cx);
                     }
                 }))
@@ -1120,11 +1126,7 @@ impl Root {
         div()
             .flex()
             .flex_col()
-            .flex_none()
             .gap_3()
-            .w(px(340.))
-            .when(!CUSTOM_TITLEBAR, |el| el.mt_2())
-            .mr_2()
             .p_3()
             .rounded(px(28.))
             .bg(t.surface_container)
@@ -1310,6 +1312,8 @@ impl Root {
     pub(super) fn render_snackbar(&self, message: String) -> impl IntoElement + use<> {
         let t = &self.theme;
         let visible = if self.message_visible { 1. } else { 0. };
+        // 下部のプレイヤーがあれば避ける
+        let bottom = if self.now_playing { 16. } else { 104. };
         div()
             .absolute()
             .left(px(112.))
@@ -1326,7 +1330,7 @@ impl Root {
                 SpringAnimation::new(theme::spatial_default())
                     .to(visible)
                     .from(0.),
-                |el, v: f32| el.bottom(px(104. + 24. * v)).opacity(v.clamp(0., 1.)),
+                move |el, v: f32| el.bottom(px(bottom + 24. * v)).opacity(v.clamp(0., 1.)),
             )
     }
 }

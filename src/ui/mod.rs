@@ -3,6 +3,7 @@
 mod components;
 mod image_cache;
 mod menu;
+mod now_playing;
 mod pages;
 mod player_bar;
 mod playlist;
@@ -136,6 +137,10 @@ pub struct Root {
     pub panel: Option<Panel>,
     /// 閉じるアニメーション中も描画するため、最後に開いたパネルを持つ
     pub panel_shown: Option<Panel>,
+    /// 再生中画面を表示しているか
+    now_playing: bool,
+    /// 再生中画面で選んでいるタブ
+    now_tab: Panel,
     pub lyrics: Lyrics,
     lyrics_id: String,
     pub lyrics_scroll: ScrollHandle,
@@ -243,6 +248,8 @@ impl Root {
             prefetch: None,
             panel: None,
             panel_shown: None,
+            now_playing: false,
+            now_tab: Panel::Queue,
             lyrics: Lyrics::Missing,
             lyrics_id: String::new(),
             lyrics_scroll: ScrollHandle::new(),
@@ -283,6 +290,9 @@ impl Root {
     }
 
     pub fn navigate(&mut self, route: Route, cx: &mut Context<Self>) {
+        if self.now_playing {
+            self.close_now_playing(cx);
+        }
         if self.pages.last().is_some_and(|p| p.route == route) {
             return;
         }
@@ -304,7 +314,9 @@ impl Root {
     }
 
     pub fn back(&mut self, cx: &mut Context<Self>) {
-        if self.pages.len() > 1 {
+        if self.now_playing {
+            self.close_now_playing(cx);
+        } else if self.pages.len() > 1 {
             self.pages.pop();
             cx.notify();
         }
@@ -529,16 +541,29 @@ impl Root {
     }
 
     pub fn toggle_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
-        self.panel = (self.panel != Some(panel)).then_some(panel);
-        self.panel_shown = self.panel.or(self.panel_shown);
+        if self.now_playing {
+            self.now_tab = panel;
+        } else {
+            self.panel = (self.panel != Some(panel)).then_some(panel);
+            self.panel_shown = self.panel.or(self.panel_shown);
+        }
         self.load_lyrics(cx);
         cx.notify();
+    }
+
+    /// 画面に出ているキューか歌詞
+    pub fn visible_panel(&self) -> Option<Panel> {
+        if self.now_playing {
+            Some(self.now_tab)
+        } else {
+            self.panel
+        }
     }
 
     pub fn load_lyrics(&mut self, cx: &mut Context<Self>) {
         let track = self.queue.current().cloned();
         let id = track.as_ref().map(|t| t.id.clone()).unwrap_or_default();
-        if self.panel != Some(Panel::Lyrics) || id == self.lyrics_id {
+        if self.visible_panel() != Some(Panel::Lyrics) || id == self.lyrics_id {
             return;
         }
         self.lyrics_scroll = ScrollHandle::new();
@@ -583,7 +608,7 @@ impl Root {
         let Lyrics::Synced(lines) = &self.lyrics else {
             return None;
         };
-        if held || self.panel != Some(Panel::Lyrics) {
+        if held || self.visible_panel() != Some(Panel::Lyrics) {
             return None;
         }
         let ix = lyrics::current_lines(lines, self.position).start;
@@ -878,8 +903,15 @@ impl Root {
             "right" => self.seek_to(self.position + 5., cx),
             "left" => self.seek_to((self.position - 5.).max(0.), cx),
             "escape" => self.back(cx),
-            "/" => window.focus(&input, cx),
-            "f" if ctrl => window.focus(&input, cx),
+            "/" => {
+                // 検索欄は再生中画面にないので閉じる
+                self.close_now_playing(cx);
+                window.focus(&input, cx);
+            }
+            "f" if ctrl => {
+                self.close_now_playing(cx);
+                window.focus(&input, cx);
+            }
             _ => return,
         }
         cx.stop_propagation();
@@ -906,18 +938,19 @@ impl Render for Root {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .when(CUSTOM_TITLEBAR, |el| el.child(self.render_top_bar(cx)))
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .child(self.render_rail(cx))
-                    .child(self.render_content(cx))
-                    .when_some(self.panel_shown, |el, panel| {
-                        el.child(self.render_panel_slot(panel, cx))
-                    }),
-            )
-            .child(self.render_player_bar(cx))
+            .child(div().flex().flex_1().min_h_0().map(|el| {
+                if self.now_playing {
+                    el.child(self.render_now_playing(window, cx))
+                } else {
+                    el.child(self.render_rail(cx))
+                        .child(self.render_content(cx))
+                        .when_some(self.panel_shown, |el, panel| {
+                            el.child(self.render_panel_slot(panel, cx))
+                        })
+                }
+            }))
+            // 再生中画面は専用の操作部を持つ
+            .when(!self.now_playing, |el| el.child(self.render_player_bar(cx)))
             .when_some(self.render_menu(cx), |el, menu| el.child(menu))
             .when_some(self.render_dialog(cx), |el, dialog| el.child(dialog))
             .when_some(self.message.clone(), |el, message| {
