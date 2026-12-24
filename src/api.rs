@@ -1,4 +1,4 @@
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use anyhow::Result;
 use futures::future::join_all;
@@ -30,7 +30,19 @@ pub struct Collection {
     pub description: String,
     pub thumb: String,
     pub tracks: Vec<Track>,
+    /// 再生時のキュー。表示している曲と異なる場合のみ入れる
+    pub queue: Vec<Track>,
     pub shelves: Vec<Shelf>,
+}
+
+impl Collection {
+    pub fn playable(&self) -> &[Track] {
+        if self.queue.is_empty() {
+            &self.tracks
+        } else {
+            &self.queue
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -100,6 +112,7 @@ fn track(t: TrackItem) -> Track {
             name: a.name,
         }),
         duration: t.duration,
+        video: t.track_type.is_video(),
     }
 }
 
@@ -196,7 +209,7 @@ impl Api {
     }
 
     /// `seeds`はクイックピックの起点にする曲
-    pub async fn home(self, seeds: Vec<String>) -> Result<Home> {
+    pub async fn home(self, seeds: Vec<String>, hide_videos: bool) -> Result<Home> {
         if let Some(home) = self.cache.home.get(&()) {
             return Ok(home);
         }
@@ -212,16 +225,25 @@ impl Api {
             let charts = charts?;
             // 一部が失敗した結果は次の表示で取り直す
             let complete = radios.iter().all(Result::is_ok);
-            let radios = radios.into_iter().flatten().map(|p| tracks(p.items));
+            let radios = radios.into_iter().flatten().map(|p| {
+                let mut list = tracks(p.items);
+                if hide_videos {
+                    list.retain(|t| !t.video);
+                }
+                list
+            });
             let mut quick = quick::mix(radios.collect(), &seeds);
+            // チャートのプレイリストは動画が中心
             if quick.is_empty()
+                && !hide_videos
                 && let Some(p) = charts.playlists.first()
             {
                 quick = tracks(q.music_playlist(&p.id).await?.tracks.items);
             }
             quick.truncate(10);
             let shelves = [
-                shelf("チャート", charts.playlists.into_iter().map(playlist_card)),
+                shelf("チャート", charts.playlists.into_iter().map(playlist_card))
+                    .filter(|_| !hide_videos),
                 shelf("新着アルバム", albums?.into_iter().map(album_card)),
                 shelf(
                     "人気のアーティスト",
@@ -318,6 +340,8 @@ impl Api {
         }
         net::run(async move {
             let q = self.q();
+            // 一部の取得に失敗した結果はキャッシュしない
+            let mut complete = true;
             let collection = match kind {
                 CardKind::Album => {
                     let a = q.music_album(id).await?;
@@ -337,6 +361,7 @@ impl Api {
                         description: String::new(),
                         thumb: cover,
                         tracks: list,
+                        queue: Vec::new(),
                         shelves: shelf("他のバージョン", a.variants.into_iter().map(album_card))
                             .into_iter()
                             .collect(),
@@ -352,6 +377,7 @@ impl Api {
                         description: String::new(),
                         thumb: thumb(&p.thumbnail),
                         tracks: tracks(p.tracks.items),
+                        queue: Vec::new(),
                         shelves: Vec::new(),
                     }
                 }
@@ -370,6 +396,22 @@ impl Api {
                             a.similar_artists.into_iter().map(artist_card),
                         ),
                     ];
+                    let top = tracks(a.tracks);
+                    // ページには人気の曲しかないので、全曲のプレイリストをキューに使う
+                    let mut queue = Vec::new();
+                    if let Some(id) = a.tracks_playlist_id {
+                        match q.music_playlist(id).await {
+                            Ok(p) => queue = tracks(p.tracks.items),
+                            Err(e) => {
+                                eprintln!("アーティストの全曲を取得できません: {e:#}");
+                                complete = false;
+                            }
+                        }
+                    }
+                    if !queue.is_empty() {
+                        let ids: HashSet<_> = queue.iter().map(|t| t.id.clone()).collect();
+                        queue.extend(top.iter().filter(|t| !ids.contains(&t.id)).cloned());
+                    }
                     Collection {
                         kind,
                         title: a.name,
@@ -379,19 +421,40 @@ impl Api {
                             .unwrap_or_default(),
                         description: a.description.unwrap_or_default(),
                         thumb: thumb(&a.header_image),
-                        tracks: tracks(a.tracks),
+                        tracks: top,
+                        queue,
                         shelves: shelves.into_iter().flatten().collect(),
                     }
                 }
             };
-            self.cache.collections.insert(key, collection.clone());
+            if complete {
+                self.cache.collections.insert(key, collection.clone());
+            }
             Ok(collection)
         })
         .await
     }
 
-    pub async fn radio(self, video_id: String) -> Result<Vec<Track>> {
-        net::run(async move { Ok(tracks(self.q().music_radio_track(video_id).await?.items)) }).await
+    pub async fn radio(self, seed: Track, hide_videos: bool) -> Result<Vec<Track>> {
+        net::run(async move {
+            let q = self.q();
+            let mut list = tracks(q.music_radio_track(&seed.id).await?.items);
+            if !hide_videos {
+                return Ok(list);
+            }
+            list.retain(|t| !t.video);
+            // 動画のラジオは動画だけになるので、同じ曲の音源を起点にし直す
+            if list.is_empty() {
+                let query = format!("{} {}", seed.title, seed.artist_names());
+                let songs = q.music_search_tracks(query).await?.items.items;
+                if let Some(song) = songs.first() {
+                    list = tracks(q.music_radio_track(&song.id).await?.items);
+                    list.retain(|t| !t.video && t.id != song.id);
+                }
+            }
+            Ok(list)
+        })
+        .await
     }
 
     pub async fn lyrics(self, video_id: String) -> Result<Option<String>> {

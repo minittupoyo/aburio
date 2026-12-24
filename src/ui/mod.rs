@@ -28,7 +28,7 @@ use souvlaki::{MediaControlEvent, SeekDirection};
 use crate::{
     api::{Api, Collection, Explore, Home, SearchResults},
     input::{Submitted, TextInput},
-    library::Library,
+    library::{Library, listen_threshold},
     lyrics::{self, Lyrics},
     media::{self, Media},
     model::{CardKind, Shelf, Track},
@@ -126,6 +126,8 @@ pub struct Root {
     lyrics_frame: Option<Instant>,
     pub position: f64,
     pub duration: f64,
+    /// 現在の曲を実際に再生した秒数
+    listened: f64,
     /// ドラッグ中のシーク位置(0..1)
     pub seeking: Option<f32>,
     pub resolving: bool,
@@ -228,6 +230,7 @@ impl Root {
             lyrics_frame: None,
             position: 0.,
             duration: 0.,
+            listened: 0.,
             seeking: None,
             resolving: false,
             muted: false,
@@ -306,17 +309,26 @@ impl Root {
             self.api.clear_home();
         }
         let api = self.api.clone();
-        let seeds = quick::seeds(&self.library.history, &self.library.likes);
+        let hide_videos = self.library.settings.hide_videos;
+        let seeds = quick::seeds(&self.library.history, &self.library.likes, hide_videos);
         cx.spawn(async move |this, cx| {
             let content = match route {
-                Route::Home => api.home(seeds).await.map(Content::Home),
+                Route::Home => api.home(seeds, hide_videos).await.map(Content::Home),
                 Route::Explore => api.explore().await.map(Content::Explore),
-                Route::Search(q) => api.search(q).await.map(Content::Search),
+                Route::Search(q) => api.search(q).await.map(|mut results| {
+                    if hide_videos {
+                        results.tracks.retain(|t| !t.video);
+                    }
+                    Content::Search(results)
+                }),
                 Route::Genre(id, _) => api.genre(id).await.map(Content::Genre),
-                Route::Collection(kind, id) => api
-                    .collection(kind, id)
-                    .await
-                    .map(|c| Content::Collection(Box::new(c))),
+                Route::Collection(kind, id) => api.collection(kind, id).await.map(|mut c| {
+                    if hide_videos {
+                        c.tracks.retain(|t| !t.video);
+                        c.queue.retain(|t| !t.video);
+                    }
+                    Content::Collection(Box::new(c))
+                }),
                 Route::Library | Route::Playlist(_) | Route::Settings => unreachable!(),
             };
             let content = content.unwrap_or_else(|e| Content::Error(format!("{e:#}")));
@@ -378,6 +390,7 @@ impl Root {
         };
         self.player.stop();
         self.position = 0.;
+        self.listened = 0.;
         self.duration = track.duration.map_or(0., f64::from);
         self.seeking = None;
         self.resolving = true;
@@ -400,15 +413,8 @@ impl Root {
                     this.audio = Some((id, data.clone()));
                     this.player.load(data)
                 });
-                match result {
-                    Ok(()) => {
-                        if let Some(track) = this.queue.current().cloned()
-                            && this.library.settings.history
-                        {
-                            this.library.record(&track);
-                        }
-                    }
-                    Err(e) => this.playback_failed(format!("{e:#}"), cx),
+                if let Err(e) = result {
+                    this.playback_failed(format!("{e:#}"), cx);
                 }
                 // 歌詞の照合には実際の長さを使う
                 if let Some(duration) = this.player.duration() {
@@ -459,12 +465,13 @@ impl Root {
         if self.queue.tracks.len() > self.queue.index + 2 {
             return;
         }
-        let Some(id) = self.queue.current().map(|t| t.id.clone()) else {
+        let Some(seed) = self.queue.current().cloned() else {
             return;
         };
         let api = self.api.clone();
+        let hide_videos = self.library.settings.hide_videos;
         self.radio_task = cx.spawn(async move |this, cx| {
-            let tracks = api.radio(id).await;
+            let tracks = api.radio(seed, hide_videos).await;
             let _ = this.update(cx, |this, cx| {
                 match tracks {
                     Ok(tracks) => this.queue.append(tracks),
@@ -740,15 +747,34 @@ impl Root {
             self.phase = (self.phase + 0.18) % std::f32::consts::TAU;
             cx.notify();
         }
-        if let Some(position) = self.player.position() {
-            self.position = position;
-        }
         if let Some(duration) = self.player.duration() {
             self.duration = duration;
+        }
+        if let Some(position) = self.player.position() {
+            self.count_listened(position - self.position);
+            self.position = position;
         }
         // 停止中もスクロールを始められるように再描画する
         if self.lyrics_distance().is_some() {
             cx.notify();
+        }
+    }
+
+    /// 十分に聞いた時点で履歴に記録する
+    fn count_listened(&mut self, delta: f64) {
+        // 大きな差はシークによるもの
+        if !(0. ..1.).contains(&delta) {
+            return;
+        }
+        let threshold = listen_threshold(self.duration);
+        let before = self.listened;
+        self.listened += delta;
+        if before < threshold
+            && self.listened >= threshold
+            && self.library.settings.history
+            && let Some(track) = self.queue.current().cloned()
+        {
+            self.library.record(&track);
         }
     }
 

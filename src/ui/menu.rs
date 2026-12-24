@@ -13,6 +13,7 @@ use crate::model::{CardKind, Track};
 pub(super) enum Origin {
     List,
     Playlist(u64, usize),
+    History,
     Queue(usize),
 }
 
@@ -31,6 +32,7 @@ enum Action {
     Open(Route),
     RemoveFromPlaylist(u64, usize),
     RemoveFromQueue(usize),
+    RemoveFromHistory,
 }
 
 impl Root {
@@ -111,6 +113,11 @@ impl Root {
                 "プレイリストから削除".into(),
                 Action::RemoveFromPlaylist(id, index),
             )),
+            Origin::History => items.push((
+                "delete",
+                "再生履歴から削除".into(),
+                Action::RemoveFromHistory,
+            )),
             // 再生中の曲はキューから外せない
             Origin::Queue(index) if index != self.queue.index => items.push((
                 "close",
@@ -134,6 +141,7 @@ impl Root {
             }
             Action::ToggleLike => self.library.toggle_like(&track),
             Action::Open(route) => self.navigate(route, cx),
+            Action::RemoveFromHistory => self.remove_from_history(&track.id, cx),
             // 開いている間に並びが変わっていたら何もしない
             Action::RemoveFromPlaylist(id, index) => {
                 let same = self

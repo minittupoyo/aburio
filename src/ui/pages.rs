@@ -10,11 +10,19 @@ use gpui::{
 use super::{Content, Panel, Root, Route, components::*, menu::Origin, playlist::Dialog};
 use crate::{
     lyrics::{self, Lyrics},
-    model::{Card, CardKind, Shelf, Track, format_time},
+    model::{Artist, Card, CardKind, Shelf, Track, format_time},
     theme,
 };
 
 pub(super) const CARD_SIZE: f32 = 160.;
+
+/// 曲の一覧の種類
+#[derive(Clone, Copy)]
+pub(super) enum ListKind {
+    Plain,
+    Playlist(u64),
+    History,
+}
 
 impl Root {
     pub(super) fn render_rail(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -107,7 +115,7 @@ impl Root {
                             .flex_col()
                             .gap_3()
                             .child(headline("クイックピック"))
-                            .child(self.track_list("quick", &home.quick, None, cx)),
+                            .child(self.track_list("quick", &home.quick, ListKind::Plain, cx)),
                     )
                 })
                 .children(self.shelves(&home.shelves, cx))
@@ -173,7 +181,7 @@ impl Root {
                             .flex_col()
                             .gap_3()
                             .child(headline("曲"))
-                            .child(self.track_list("songs", &top, None, cx)),
+                            .child(self.track_list("songs", &top, ListKind::Plain, cx)),
                     )
                 })
                 .children(self.shelves(&results.shelves, cx))
@@ -183,6 +191,14 @@ impl Root {
                     100.
                 } else {
                     28.
+                };
+                let artist = match &page.route {
+                    Route::Collection(CardKind::Artist, id) => Some(Artist {
+                        id: id.clone(),
+                        name: c.title.clone(),
+                        thumb: c.thumb.clone(),
+                    }),
+                    _ => None,
                 };
                 let header = div()
                     .flex()
@@ -217,16 +233,30 @@ impl Root {
                                         .child(c.description.clone()),
                                 )
                             })
-                            .when(!c.tracks.is_empty(), |el| {
-                                el.child(self.play_buttons(&c.tracks, cx))
-                            }),
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .when(!c.playable().is_empty(), |el| {
+                                        el.child(self.play_buttons(c.playable(), cx))
+                                    })
+                                    .when_some(artist, |el, artist| {
+                                        el.child(self.favorite_button(artist, cx))
+                                    }),
+                            ),
                     );
                 div()
                     .flex()
                     .flex_col()
                     .gap_8()
                     .child(header)
-                    .child(self.track_list("collection", &c.tracks, None, cx))
+                    .when(
+                        self.library.settings.hide_videos
+                            && c.kind == CardKind::Playlist
+                            && c.tracks.is_empty(),
+                        |el| el.child("動画を非表示にしているため、表示できる曲がありません"),
+                    )
+                    .child(self.track_list("collection", &c.tracks, ListKind::Plain, cx))
                     .children(self.shelves(&c.shelves, cx))
                     .into_any_element()
             }
@@ -350,7 +380,11 @@ impl Root {
 
     fn render_library(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = &self.theme;
-        let section = |title: &'static str, empty: &'static str, list: &[Track], cx: &mut _| {
+        let section = |title: &'static str,
+                       empty: &'static str,
+                       list: &[Track],
+                       kind: ListKind,
+                       cx: &mut _| {
             div()
                 .flex()
                 .flex_col()
@@ -360,7 +394,7 @@ impl Root {
                     if list.is_empty() {
                         el.child(div().text_color(t.on_surface_variant).child(empty))
                     } else {
-                        el.child(self.track_list(title, list, None, cx))
+                        el.child(self.track_list(title, list, kind, cx))
                     }
                 })
         };
@@ -369,19 +403,78 @@ impl Root {
             .flex_col()
             .gap_8()
             .child(self.render_playlists(cx))
+            .child(self.render_favorite_artists(cx))
             .child(section(
-                "お気に入り",
+                "お気に入りの曲",
                 "ハートを押した曲がここに表示されます",
                 &self.library.likes,
+                ListKind::Plain,
                 cx,
             ))
             .child(section(
                 "最近再生した曲",
                 "まだ再生した曲はありません",
                 &self.library.history,
+                ListKind::History,
                 cx,
             ))
             .into_any_element()
+    }
+
+    fn render_favorite_artists(&self, cx: &mut Context<Self>) -> Div {
+        let t = &self.theme;
+        let list = if self.library.artists.is_empty() {
+            div()
+                .text_color(t.on_surface_variant)
+                .child("お気に入りに追加したアーティストがここに表示されます")
+        } else {
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .children(self.library.artists.iter().map(|artist| {
+                    let card = Card {
+                        kind: CardKind::Artist,
+                        id: artist.id.clone(),
+                        title: artist.name.clone(),
+                        subtitle: "アーティスト".into(),
+                        thumb: artist.thumb.clone(),
+                    };
+                    self.card(&card, cx)
+                }))
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(headline("お気に入りのアーティスト"))
+            .child(list)
+    }
+
+    fn favorite_button(&self, artist: Artist, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (name, label) = if self.library.is_favorite_artist(&artist.id) {
+            ("favorite-fill", "お気に入りから削除")
+        } else {
+            ("favorite", "お気に入りに追加")
+        };
+        button(
+            "favorite-artist",
+            name,
+            label,
+            ButtonStyle::Tonal,
+            &self.theme,
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.library.toggle_artist(artist.clone());
+            this.library.save();
+            cx.notify();
+        }))
+    }
+
+    pub(super) fn remove_from_history(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.library.remove_history(id);
+        self.library.save();
+        cx.notify();
     }
 
     /// M3 Expressiveのセグメントリスト。両端だけ大きく丸める
@@ -389,7 +482,7 @@ impl Root {
         &self,
         id: &'static str,
         tracks: &[Track],
-        playlist: Option<u64>,
+        kind: ListKind,
         cx: &mut Context<Self>,
     ) -> Div {
         let shared = std::rc::Rc::new(tracks.to_vec());
@@ -403,16 +496,27 @@ impl Root {
             .gap(px(2.))
             .children(tracks.iter().enumerate().map(|(i, track)| {
                 let all = shared.clone();
-                self.track_row((id, i), track, playlist, cx)
-                    .when_some(playlist, |el, playlist| {
-                        self.reorderable(el, playlist, i, track, cx)
+                self.track_row((id, i), track, kind, cx)
+                    .map(|el| match kind {
+                        ListKind::Playlist(playlist) => {
+                            self.reorderable(el, playlist, i, track, cx)
+                        }
+                        _ => el,
                     })
                     .rounded(px(4.))
                     .when(i == 0, |el| el.rounded_t(px(20.)))
                     .when(i + 1 == tracks.len(), |el| el.rounded_b(px(20.)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if in_order {
-                            this.play_tracks(all.to_vec(), i, cx);
+                            let (tracks, index) = match &this.page().content {
+                                Content::Collection(c) => {
+                                    let list = c.playable();
+                                    let found = list.iter().position(|t| t.id == all[i].id);
+                                    found.map_or((all.to_vec(), i), |at| (list.to_vec(), at))
+                                }
+                                _ => (all.to_vec(), i),
+                            };
+                            this.play_tracks(tracks, index, cx);
                         } else {
                             // 1曲だけのキューはその曲のラジオで補充される
                             this.play_tracks(vec![all[i].clone()], 0, cx);
@@ -425,7 +529,7 @@ impl Root {
         &self,
         id: (&'static str, usize),
         track: &Track,
-        playlist: Option<u64>,
+        kind: ListKind,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let t = &self.theme;
@@ -446,7 +550,12 @@ impl Root {
         let (like_track, queue_track) = (track.clone(), track.clone());
         let add_track = track.clone();
         let index = id.1;
-        let origin = playlist.map_or(Origin::List, |p| Origin::Playlist(p, index));
+        let origin = match kind {
+            ListKind::Plain => Origin::List,
+            ListKind::Playlist(p) => Origin::Playlist(p, index),
+            ListKind::History => Origin::History,
+        };
+        let remove_id = matches!(kind, ListKind::History).then(|| track.id.clone());
 
         let link =
             |key: &'static str, text: String, route: Option<Route>, cx: &mut Context<Self>| {
@@ -539,12 +648,16 @@ impl Root {
                                 this.open_dialog(dialog, window, cx);
                             })),
                     )
-                    .when_some(playlist, |el, playlist| {
+                    .when(!matches!(kind, ListKind::Plain), |el| {
                         el.child(
                             icon_button(("remove", id.1), "close", 40., ButtonStyle::Standard, t)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
-                                    this.remove_from_playlist(playlist, index, cx);
+                                    if let ListKind::Playlist(playlist) = kind {
+                                        this.remove_from_playlist(playlist, index, cx);
+                                    } else if let Some(id) = &remove_id {
+                                        this.remove_from_history(id, cx);
+                                    }
                                 })),
                         )
                     }),

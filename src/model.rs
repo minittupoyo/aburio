@@ -14,6 +14,8 @@ pub struct Track {
     pub album: Option<Link>,
     pub duration: Option<u32>,
     pub thumb: String,
+    #[serde(default)]
+    pub video: bool,
 }
 
 impl Track {
@@ -21,6 +23,13 @@ impl Track {
         let names: Vec<_> = self.artists.iter().map(|a| a.name.as_str()).collect();
         names.join("、")
     }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Artist {
+    pub id: String,
+    pub name: String,
+    pub thumb: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
