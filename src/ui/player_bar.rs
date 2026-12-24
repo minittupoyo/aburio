@@ -64,10 +64,8 @@ impl Root {
                                 .child(track.title.clone()),
                         )
                         .child(
-                            div()
-                                .truncate()
-                                .text_color(t.on_surface_variant)
-                                .child(track.artist_names()),
+                            self.artist_links(&track.artists, "", cx)
+                                .text_color(t.on_surface_variant),
                         ),
                 )
                 .child(

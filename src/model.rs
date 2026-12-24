@@ -44,6 +44,8 @@ pub struct Card {
     pub kind: CardKind,
     pub id: String,
     pub title: String,
+    /// `subtitle`の前にリンクとして表示する
+    pub artists: Vec<Link>,
     pub subtitle: String,
     pub thumb: String,
 }

@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{
     lyrics::{self, Lyrics},
-    model::{Artist, Card, CardKind, Shelf, Track, format_time},
+    model::{Artist, Card, CardKind, Link, Shelf, Track, format_time},
     theme,
 };
 
@@ -227,9 +227,8 @@ impl Root {
                                     .child(c.title.clone()),
                             )
                             .child(
-                                div()
-                                    .text_color(t.on_surface_variant)
-                                    .child(c.subtitle.clone()),
+                                self.artist_links(&c.artists, &c.subtitle, cx)
+                                    .text_color(t.on_surface_variant),
                             )
                             .when(!c.description.is_empty(), |el| {
                                 el.child(
@@ -461,6 +460,7 @@ impl Root {
                         kind: CardKind::Artist,
                         id: artist.id.clone(),
                         title: artist.name.clone(),
+                        artists: Vec::new(),
                         subtitle: "アーティスト".into(),
                         thumb: artist.thumb.clone(),
                     };
@@ -570,7 +570,6 @@ impl Root {
         };
         let group = SharedString::from(format!("{}-{}", id.0, id.1));
         let album = track.album.clone();
-        let artist = track.artists.iter().find_map(|a| a.id.clone());
         let (like_track, queue_track) = (track.clone(), track.clone());
         let add_track = track.clone();
         let index = id.1;
@@ -631,12 +630,7 @@ impl Root {
                             .font_weight(FontWeight::BOLD)
                             .child(track.title.clone()),
                     )
-                    .child(div().flex().child(link(
-                        "artist",
-                        track.artist_names(),
-                        artist.map(|id| Route::Collection(CardKind::Artist, id)),
-                        cx,
-                    ))),
+                    .child(self.artist_links(&track.artists, "", cx).text_color(sub)),
             )
             .when_some(album, |el, album| {
                 el.child(div().flex().w(px(180.)).min_w_0().child(link(
@@ -708,6 +702,45 @@ impl Root {
                     .font_features(tabular_nums())
                     .child(track.duration.map(format_time).unwrap_or_default()),
             )
+    }
+
+    /// アーティストごとに押せる名前の並び。`suffix`は後ろに続ける
+    pub(super) fn artist_links(
+        &self,
+        artists: &[Link],
+        suffix: &str,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut row = div().flex().min_w_0().overflow_hidden();
+        for (i, artist) in artists.iter().enumerate() {
+            if i > 0 {
+                row = row.child(div().flex_none().child("、"));
+            }
+            let route = artist
+                .id
+                .clone()
+                .map(|id| Route::Collection(CardKind::Artist, id));
+            row = row.child(
+                div()
+                    .id(("artist", i))
+                    .truncate()
+                    .when_some(route, |el, route| {
+                        el.cursor_pointer()
+                            .hover(|s| s.underline())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                // 行やカードの操作に伝えない
+                                cx.stop_propagation();
+                                this.navigate(route.clone(), cx);
+                            }))
+                    })
+                    .child(artist.name.clone()),
+            );
+        }
+        if suffix.is_empty() {
+            return row;
+        }
+        let separator = if artists.is_empty() { "" } else { " • " };
+        row.child(div().truncate().child(format!("{separator}{suffix}")))
     }
 
     fn shelves(&self, shelves: &[Shelf], cx: &mut Context<Self>) -> Vec<Div> {
@@ -814,11 +847,9 @@ impl Root {
                     .child(card.title.clone()),
             )
             .child(
-                div()
-                    .truncate()
+                self.artist_links(&card.artists, &card.subtitle, cx)
                     .text_size(px(12.))
-                    .text_color(t.on_surface_variant)
-                    .child(card.subtitle.clone()),
+                    .text_color(t.on_surface_variant),
             )
     }
 
@@ -1091,11 +1122,9 @@ impl Root {
                             .child(track.title.clone()),
                     )
                     .child(
-                        div()
-                            .truncate()
+                        self.artist_links(&track.artists, "", cx)
                             .text_size(px(12.))
-                            .opacity(0.75)
-                            .child(track.artist_names()),
+                            .opacity(0.75),
                     ),
             )
             .when(!current, |el| {

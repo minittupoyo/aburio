@@ -4,7 +4,7 @@ use anyhow::Result;
 use futures::future::join_all;
 use rustypipe::{
     client::{RustyPipe, RustyPipeQuery},
-    model::{AlbumItem, AlbumType, ArtistItem, MusicPlaylistItem, Thumbnail, TrackItem},
+    model::{AlbumItem, AlbumType, ArtistId, ArtistItem, MusicPlaylistItem, Thumbnail, TrackItem},
     param::{Country, Language},
 };
 
@@ -26,6 +26,7 @@ pub struct SearchResults {
 pub struct Collection {
     pub kind: CardKind,
     pub title: String,
+    pub artists: Vec<Link>,
     pub subtitle: String,
     pub description: String,
     pub thumb: String,
@@ -94,19 +95,22 @@ fn thumb(list: &[Thumbnail]) -> String {
         .unwrap_or_default()
 }
 
+fn links(artists: Vec<ArtistId>) -> Vec<Link> {
+    artists
+        .into_iter()
+        .map(|a| Link {
+            id: a.id,
+            name: a.name,
+        })
+        .collect()
+}
+
 fn track(t: TrackItem) -> Track {
     Track {
         thumb: thumb(&t.cover),
         id: t.id,
         title: t.name,
-        artists: t
-            .artists
-            .into_iter()
-            .map(|a| Link {
-                id: a.id,
-                name: a.name,
-            })
-            .collect(),
+        artists: links(t.artists),
         album: t.album.map(|a| Link {
             id: Some(a.id),
             name: a.name,
@@ -121,14 +125,13 @@ fn tracks(list: Vec<TrackItem>) -> Vec<Track> {
 }
 
 fn album_card(a: AlbumItem) -> Card {
-    let mut subtitle: Vec<_> = a.artists.iter().map(|a| a.name.clone()).collect();
-    subtitle.extend(a.year.map(|y| y.to_string()));
     Card {
         kind: CardKind::Album,
         thumb: thumb(&a.cover),
         id: a.id,
         title: a.name,
-        subtitle: subtitle.join(" • "),
+        artists: links(a.artists),
+        subtitle: a.year.map(|y| y.to_string()).unwrap_or_default(),
     }
 }
 
@@ -138,6 +141,7 @@ fn artist_card(a: ArtistItem) -> Card {
         thumb: thumb(&a.avatar),
         id: a.id,
         title: a.name,
+        artists: Vec::new(),
         subtitle: "アーティスト".into(),
     }
 }
@@ -148,6 +152,7 @@ fn playlist_card(p: MusicPlaylistItem) -> Card {
         thumb: thumb(&p.thumbnail),
         id: p.id,
         title: p.name,
+        artists: Vec::new(),
         subtitle: p.channel.map_or("プレイリスト".into(), |c| c.name),
     }
 }
@@ -352,12 +357,11 @@ impl Api {
                             t.thumb = cover.clone();
                         }
                     }
-                    let mut subtitle: Vec<_> = a.artists.into_iter().map(|a| a.name).collect();
-                    subtitle.extend(a.year.map(|y| y.to_string()));
                     Collection {
                         kind,
                         title: a.name,
-                        subtitle: subtitle.join(" • "),
+                        artists: links(a.artists),
+                        subtitle: a.year.map(|y| y.to_string()).unwrap_or_default(),
                         description: String::new(),
                         thumb: cover,
                         tracks: list,
@@ -373,6 +377,7 @@ impl Api {
                     Collection {
                         kind,
                         title: p.name,
+                        artists: Vec::new(),
                         subtitle: p.channel.map(|c| c.name).unwrap_or_default(),
                         description: String::new(),
                         thumb: thumb(&p.thumbnail),
@@ -415,6 +420,7 @@ impl Api {
                     Collection {
                         kind,
                         title: a.name,
+                        artists: Vec::new(),
                         subtitle: a
                             .subscriber_count
                             .map(|n| format!("チャンネル登録者{}人", format_count(n)))
