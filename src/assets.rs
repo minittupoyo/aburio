@@ -56,10 +56,8 @@ icons!(
 
 pub fn fonts() -> Vec<Cow<'static, [u8]>> {
     vec![
-        Cow::Borrowed(include_bytes!("../assets/fonts/GoogleSansFlex-Regular.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/GoogleSansFlex-Bold.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/NotoSansJP-Regular.otf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/NotoSansJP-Bold.otf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/AburioSans-Regular.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/AburioSans-Bold.ttf")),
     ]
 }
 

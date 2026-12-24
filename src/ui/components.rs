@@ -4,10 +4,10 @@ use std::{f32::consts::TAU, sync::Arc, time::Duration};
 
 use gpui::{
     Animation, AnimationExt, AnyElement, AnyView, App, AppContext, Bounds, Context, Div, ElementId,
-    Font, FontFallbacks, FontFeatures, FontWeight, Hsla, Interactivity, LineCap, LineJoin,
-    MouseButton, ObjectFit, PathBuilder, PathStyle, Pixels, SharedString, SpringAnimation,
-    Stateful, StrokeOptions, StyleRefinement, Svg, Window, canvas, div, fill, font, img, point,
-    prelude::*, px, sampled_easing, size, svg,
+    Font, FontFeatures, FontWeight, Hsla, Interactivity, LineCap, LineJoin, MouseButton, ObjectFit,
+    PathBuilder, PathStyle, Pixels, SharedString, SpringAnimation, Stateful, StrokeOptions,
+    StyleRefinement, Svg, Window, canvas, div, fill, font, img, point, prelude::*, px,
+    sampled_easing, size, svg,
 };
 
 use crate::{
@@ -98,12 +98,9 @@ impl RenderOnce for Pressable {
     }
 }
 
-/// 日本語はNoto Sans JPで描画する
+/// 同梱フォントはフォールバック先にできないOSがあるため、欧文と和文を結合している
 pub fn ui_font() -> Font {
-    Font {
-        fallbacks: Some(FontFallbacks::from_fonts(vec!["Noto Sans JP".into()])),
-        ..font("Google Sans Flex")
-    }
+    font("Aburio Sans")
 }
 
 struct Tooltip {
