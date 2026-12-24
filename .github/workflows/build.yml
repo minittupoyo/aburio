@@ -3,7 +3,17 @@ name: build
 on:
   push:
     branches: ['**']
+    paths: &paths
+      - 'src/**'
+      - 'assets/**'
+      - 'packaging/**'
+      - '.cargo/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'build.rs'
+      - '.github/workflows/build.yml'
   pull_request:
+    paths: *paths
   workflow_call:
 
 concurrency:
