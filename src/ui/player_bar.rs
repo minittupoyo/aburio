@@ -7,8 +7,12 @@ use gpui::{
     Pixels, Point, SharedString, SpringAnimation, canvas, div, prelude::*, px,
 };
 
-use super::{Panel, Root, components::*, menu::Origin};
-use crate::{model::format_time, queue::Repeat, theme};
+use super::{Panel, Root, Route, components::*, menu::Origin};
+use crate::{
+    model::{CardKind, format_time},
+    queue::Repeat,
+    theme,
+};
 
 struct SeekDrag;
 struct VolumeDrag;
@@ -45,11 +49,25 @@ impl Root {
             .min_w_0()
             .when_some(track, |el, track| {
                 let like = track.clone();
+                let album = track
+                    .album
+                    .as_ref()
+                    .and_then(|a| a.id.clone())
+                    .map(|id| Route::Collection(CardKind::Album, id));
+                // ジャケットと曲名からアルバムに移動する
+                let open_album = |id: &'static str, cx: &mut Context<Self>| {
+                    let route = album.clone();
+                    div().id(id).when_some(route, |el, route| {
+                        el.cursor_pointer().on_click(
+                            cx.listener(move |this, _, _, cx| this.navigate(route.clone(), cx)),
+                        )
+                    })
+                };
                 el.on_mouse_down(
                     MouseButton::Right,
                     self.context_menu(track, Origin::List, cx),
                 )
-                .child(artwork(&track.thumb, 64., 16., t))
+                .child(open_album("bar-artwork", cx).child(artwork(&track.thumb, 64., 16., t)))
                 .child(
                     div()
                         .flex()
@@ -57,11 +75,14 @@ impl Root {
                         .flex_1()
                         .min_w_0()
                         .child(
-                            div()
-                                .truncate()
-                                .text_size(px(16.))
-                                .font_weight(FontWeight::BOLD)
-                                .child(track.title.clone()),
+                            div().flex().min_w_0().child(
+                                open_album("bar-title", cx)
+                                    .truncate()
+                                    .text_size(px(16.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .when(album.is_some(), |el| el.hover(|s| s.underline()))
+                                    .child(track.title.clone()),
+                            ),
                         )
                         .child(
                             self.artist_links(&track.artists, "", cx)

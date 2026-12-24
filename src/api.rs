@@ -33,6 +33,8 @@ pub struct Collection {
     pub tracks: Vec<Track>,
     /// 再生時のキュー。表示している曲と異なる場合のみ入れる
     pub queue: Vec<Track>,
+    /// アーティストの全曲プレイリストのID
+    pub all_songs: Option<String>,
     pub shelves: Vec<Shelf>,
 }
 
@@ -366,6 +368,7 @@ impl Api {
                         thumb: cover,
                         tracks: list,
                         queue: Vec::new(),
+                        all_songs: None,
                         shelves: shelf("他のバージョン", a.variants.into_iter().map(album_card))
                             .into_iter()
                             .collect(),
@@ -383,6 +386,7 @@ impl Api {
                         thumb: thumb(&p.thumbnail),
                         tracks: tracks(p.tracks.items),
                         queue: Vec::new(),
+                        all_songs: None,
                         shelves: Vec::new(),
                     }
                 }
@@ -404,13 +408,22 @@ impl Api {
                     let top = tracks(a.tracks);
                     // ページには人気の曲しかないので、全曲のプレイリストをキューに使う
                     let mut queue = Vec::new();
-                    if let Some(id) = a.tracks_playlist_id {
+                    let all_songs = a.tracks_playlist_id;
+                    if let Some(id) = &all_songs {
                         match q.music_playlist(id).await {
                             Ok(p) => queue = tracks(p.tracks.items),
                             Err(e) => {
                                 eprintln!("アーティストの全曲を取得できません: {e:#}");
                                 complete = false;
                             }
+                        }
+                    }
+                    // 全曲のプレイリストにはアルバムがないので、人気の曲から引き継ぐ
+                    for t in &mut queue {
+                        if t.album.is_none()
+                            && let Some(found) = top.iter().find(|x| x.id == t.id)
+                        {
+                            t.album = found.album.clone();
                         }
                     }
                     if !queue.is_empty() {
@@ -429,6 +442,7 @@ impl Api {
                         thumb: thumb(&a.header_image),
                         tracks: top,
                         queue,
+                        all_songs,
                         shelves: shelves.into_iter().flatten().collect(),
                     }
                 }

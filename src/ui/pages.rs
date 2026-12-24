@@ -262,6 +262,23 @@ impl Root {
                         |el| el.child("動画を非表示にしているため、表示できる曲がありません"),
                     )
                     .child(self.track_list("collection", &c.tracks, ListKind::Plain, cx))
+                    .when_some(c.all_songs.clone(), |el, id| {
+                        let route = Route::Collection(CardKind::Playlist, id);
+                        el.child(
+                            div().flex().justify_center().child(
+                                button(
+                                    "all-songs",
+                                    "queue_music",
+                                    "すべての曲を表示",
+                                    ButtonStyle::Tonal,
+                                    t,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| this.navigate(route.clone(), cx),
+                                )),
+                            ),
+                        )
+                    })
                     .children(self.shelves(&c.shelves, cx))
                     .into_any_element()
             }
