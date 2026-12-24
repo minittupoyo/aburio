@@ -20,8 +20,8 @@ mod ui;
 use std::sync::Arc;
 
 use gpui::{
-    App, AppContext, Bounds, QuitMode, TaskExt, TitlebarOptions, WindowBounds, WindowOptions, px,
-    size,
+    App, AppContext, Bounds, QuitMode, TaskExt, TitlebarOptions, WindowBounds, WindowOptions,
+    point, px, size,
 };
 
 fn main() -> anyhow::Result<()> {
@@ -41,7 +41,9 @@ fn main() -> anyhow::Result<()> {
                 window_min_size: Some(size(px(960.), px(640.))),
                 titlebar: Some(TitlebarOptions {
                     title: Some("aburio".into()),
-                    ..Default::default()
+                    appears_transparent: ui::CUSTOM_TITLEBAR,
+                    // macOSの信号ボタンをタイトルバーの中央に置く
+                    traffic_light_position: Some(point(px(20.), px(33.))),
                 }),
                 app_id: Some("aburio".into()),
                 icon: assets::app_icon(),
