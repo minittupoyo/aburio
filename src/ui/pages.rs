@@ -61,6 +61,7 @@ impl Root {
             .items_center()
             .gap_3()
             .w(px(96.))
+            .pb_2()
             .when(!CUSTOM_TITLEBAR, |el| el.pt_6())
             .children(items.into_iter().map(|(route, name, label)| {
                 let selected = current == Some(&route);
@@ -78,6 +79,7 @@ impl Root {
                     .gap_1()
                     .w_full()
                     .cursor_pointer()
+                    .when(route == Route::Settings, |el| el.mt_auto())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.show_root(route.clone(), cx);
                     }))
