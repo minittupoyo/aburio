@@ -22,6 +22,12 @@ use crate::{
 
 pub(super) const CARD_SIZE: f32 = 160.;
 
+/// 3行に収まらなそうか。全角は半角2文字分で数える
+fn is_long(text: &str) -> bool {
+    let width: usize = text.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum();
+    width > 120 || text.trim().lines().count() > 3
+}
+
 pub(super) fn like_label(liked: bool) -> &'static str {
     if liked {
         "お気に入りから削除"
@@ -239,12 +245,7 @@ impl Root {
                                     .text_color(t.on_surface_variant),
                             )
                             .when(!c.description.is_empty(), |el| {
-                                el.child(
-                                    div()
-                                        .text_color(t.on_surface_variant)
-                                        .line_clamp(2)
-                                        .child(c.description.clone()),
-                                )
+                                el.child(self.description(&c.description, cx))
                             })
                             .child(
                                 div()
@@ -408,6 +409,49 @@ impl Root {
             .when(CUSTOM_TITLEBAR, |el| {
                 el.child(drag_area("drag-end").flex_1().min_w(px(48.)))
                     .child(div().flex_none().w(px(titlebar::CONTROLS_WIDTH)))
+            })
+    }
+
+    /// 長い概要は3行で切り、展開できるようにする
+    fn description(&self, text: &str, cx: &mut Context<Self>) -> Div {
+        let t = &self.theme;
+        let expanded = self.page().expanded;
+        let long = is_long(text);
+        let body = div().text_color(t.on_surface_variant);
+        let body = if expanded || !long {
+            body.child(text.to_string())
+        } else {
+            // 行数の制限は段落ごとに効くので、改行をまとめる
+            let joined: Vec<_> = text.split_whitespace().collect();
+            body.line_clamp(3).text_ellipsis().child(joined.join(" "))
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(body)
+            .when(long, |el| {
+                el.child(
+                    div().flex().child(
+                        div()
+                            .id("description-toggle")
+                            .cursor_pointer()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(t.primary)
+                            .hover(|s| s.underline())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(page) = this.pages.last_mut() {
+                                    page.expanded = !page.expanded;
+                                    cx.notify();
+                                }
+                            }))
+                            .child(if expanded {
+                                "閉じる"
+                            } else {
+                                "もっと見る"
+                            }),
+                    ),
+                )
             })
     }
 
@@ -1240,5 +1284,19 @@ impl Root {
                     .from(0.),
                 |el, v: f32| el.bottom(px(104. + 24. * v)).opacity(v.clamp(0., 1.)),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_long;
+
+    #[test]
+    fn detects_long_descriptions() {
+        assert!(!is_long(
+            "夏とサウナと猫と鳥が好き。\n好きなことを一生懸命やってます。"
+        ));
+        assert!(is_long(&"あ".repeat(61)));
+        assert!(is_long("a\nb\nc\nd"));
     }
 }

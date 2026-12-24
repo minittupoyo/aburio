@@ -86,6 +86,8 @@ pub struct Page {
     pub route: Route,
     pub content: Content,
     pub scroll: ScrollHandle,
+    /// 概要を全文表示しているか
+    pub expanded: bool,
     /// 横スクロールする棚ごとの状態。キーは見出し
     pub shelf_scrolls: RefCell<HashMap<String, ShelfScroll>>,
 }
@@ -288,6 +290,7 @@ impl Root {
             route,
             content: Content::Loading,
             scroll: ScrollHandle::new(),
+            expanded: false,
             shelf_scrolls: Default::default(),
         });
         self.load_page(cx);
