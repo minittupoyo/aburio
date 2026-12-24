@@ -44,6 +44,7 @@ fn main() -> anyhow::Result<()> {
                     ..Default::default()
                 }),
                 app_id: Some("aburio".into()),
+                icon: assets::app_icon(),
                 ..Default::default()
             };
             cx.open_window(options, |window, cx| {

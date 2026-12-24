@@ -28,12 +28,30 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked --release
       - run: cargo build --locked --release
+      - if: runner.os == 'Linux'
+        run: |
+          cargo install --locked cargo-deb@3.8.0 cargo-generate-rpm@0.21.1
+          ./packaging/package-linux.sh
+      - if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          choco install nsis --yes --no-progress
+          mkdir -p dist
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          MSYS2_ARG_CONV_EXCL='*' "/c/Program Files (x86)/NSIS/makensis.exe" -WX "-DVERSION=$version" packaging/windows.nsi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: aburio-${{ matrix.name }}-installer
+          path: dist/*
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: aburio-${{ matrix.name }}
           path: |
             target/release/aburio
             target/release/aburio.exe
+            ${{ runner.os == 'Linux' && 'packaging/aburio.desktop' || '' }}
+            ${{ runner.os == 'Linux' && 'assets/app/aburio.svg' || '' }}
             LICENSE
             THIRD_PARTY.md
             assets/LICENSE-material-symbols
@@ -47,6 +65,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked --release
       - run: cargo build --locked --release --target aarch64-apple-darwin
+      - run: ./packaging/package-macos.sh "$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: aburio-macos-aarch64-installer
+          path: dist/*
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: aburio-macos-aarch64

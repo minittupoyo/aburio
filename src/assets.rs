@@ -1,4 +1,4 @@
-use std::borrow::Cow;
+use std::{borrow::Cow, sync::Arc};
 
 use gpui::{AssetSource, SharedString};
 
@@ -61,6 +61,12 @@ pub fn fonts() -> Vec<Cow<'static, [u8]>> {
         Cow::Borrowed(include_bytes!("../assets/fonts/NotoSansJP-Regular.otf")),
         Cow::Borrowed(include_bytes!("../assets/fonts/NotoSansJP-Bold.otf")),
     ]
+}
+
+/// X11のウィンドウアイコン
+pub fn app_icon() -> Option<Arc<image::RgbaImage>> {
+    let icon = image::load_from_memory(include_bytes!("../assets/app/aburio.png")).ok()?;
+    Some(Arc::new(icon.into_rgba8()))
 }
 
 pub struct Assets;

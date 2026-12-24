@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=aburio
+Comment=YouTube Music client
+Comment[ja]=YouTube Musicクライアント
+Exec=aburio
+Icon=aburio
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+StartupWMClass=aburio

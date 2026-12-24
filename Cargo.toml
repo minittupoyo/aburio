@@ -3,6 +3,7 @@ name = "aburio"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
+description = "YouTube Music desktop client built with GPUI"
 license = "GPL-3.0-only"
 repository = "https://github.com/minittupoyo/aburio"
 
@@ -31,3 +32,49 @@ lto = "thin"
 
 [target."cfg(windows)".dependencies]
 raw-window-handle = "0.6"
+
+[build-dependencies]
+winresource = "0.1.34"
+
+[package.metadata.deb]
+maintainer = "minittupoyo <minittupoyo@users.noreply.github.com>"
+section = "sound"
+extended-description = "An unofficial YouTube Music client with synced lyrics and local playlists."
+# libvulkan1とlibwayland-client0は実行時に読み込むため、自動では検出されない
+depends = "$auto, libvulkan1, libwayland-client0"
+recommends = "mesa-vulkan-drivers"
+assets = [
+    { source = "target/release/aburio", dest = "/usr/bin/aburio", mode = "755" },
+    { source = "packaging/aburio.desktop", dest = "/usr/share/applications/aburio.desktop", mode = "644" },
+    { source = "assets/app/aburio.svg", dest = "/usr/share/icons/hicolor/scalable/apps/aburio.svg", mode = "644" },
+    { source = "LICENSE", dest = "/usr/share/doc/aburio/", mode = "644" },
+    { source = "THIRD_PARTY.md", dest = "/usr/share/doc/aburio/", mode = "644" },
+    { source = "assets/LICENSE-material-symbols", dest = "/usr/share/doc/aburio/", mode = "644" },
+    { source = "assets/fonts/LICENSE-*", dest = "/usr/share/doc/aburio/", mode = "644" },
+]
+
+[package.metadata.generate-rpm]
+# 自動検出はビルド環境の間接的な依存まで含めるため使わない
+auto-req = "no"
+assets = [
+    { source = "target/release/aburio", dest = "/usr/bin/aburio", mode = "755" },
+    { source = "packaging/aburio.desktop", dest = "/usr/share/applications/aburio.desktop", mode = "644" },
+    { source = "assets/app/aburio.svg", dest = "/usr/share/icons/hicolor/scalable/apps/aburio.svg", mode = "644" },
+    { source = "LICENSE", dest = "/usr/share/doc/aburio/", mode = "644", doc = true },
+    { source = "THIRD_PARTY.md", dest = "/usr/share/doc/aburio/", mode = "644", doc = true },
+    { source = "assets/LICENSE-material-symbols", dest = "/usr/share/doc/aburio/", mode = "644", doc = true },
+    { source = "assets/fonts/LICENSE-*", dest = "/usr/share/doc/aburio/", mode = "644", doc = true },
+]
+
+[package.metadata.generate-rpm.requires]
+"libc.so.6(GLIBC_2.35)(64bit)" = "*"
+"libgcc_s.so.1()(64bit)" = "*"
+"libasound.so.2()(64bit)" = "*"
+"libxcb.so.1()(64bit)" = "*"
+"libxkbcommon.so.0()(64bit)" = "*"
+"libxkbcommon-x11.so.0()(64bit)" = "*"
+"libvulkan.so.1()(64bit)" = "*"
+"libwayland-client.so.0()(64bit)" = "*"
+
+[package.metadata.generate-rpm.recommends]
+mesa-vulkan-drivers = "*"

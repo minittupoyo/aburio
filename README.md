@@ -21,7 +21,26 @@ Rust 1.100以降が必要。
 
 ビルドに必要なパッケージ(Ubuntu/Debian)は`packaging/linux-deps.sh`を参照。
 
-配布用のLinuxバイナリは、Dockerで`./packaging/build-linux.sh`を実行すると`dist/aburio`にできる。Windows、macOSを含む各環境のビルドはGitHub Actions(`.github/workflows/build.yml`)で行う。
+### インストーラー
+
+GitHub Actions(`.github/workflows/build.yml`)が、各環境のインストーラーを`aburio-<環境>-installer`として生成する。
+
+| 環境 | 形式 | 手元で作る場合 |
+| --- | --- | --- |
+| Linux | deb、rpm | `./packaging/build-linux.sh`(要Docker) |
+| Windows | NSIS | `makensis -DVERSION=<バージョン> packaging/windows.nsi` |
+| macOS(Apple Silicon) | pkg | `./packaging/package-macos.sh <バージョン>` |
+
+- 出力先は`dist/`。WindowsとmacOSは先にリリースビルドが必要(macOSは`--target aarch64-apple-darwin`)
+- WindowsとmacOSのインストーラーは署名していないため、初回に警告が出る
+- アンインストールしても、プレイリストなどのデータは残る
+
+debとrpmを使わないLinuxでは、`aburio`をPATHの通った場所に置いて次を実行すると、アプリ一覧に登録される。
+
+```sh
+install -Dm644 packaging/aburio.desktop ~/.local/share/applications/aburio.desktop
+install -Dm644 assets/app/aburio.svg ~/.local/share/icons/hicolor/scalable/apps/aburio.svg
+```
 
 ## 歌詞
 
