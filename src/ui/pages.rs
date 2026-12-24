@@ -263,7 +263,7 @@ impl Root {
                     )
                     .child(self.track_list("collection", &c.tracks, ListKind::Plain, cx))
                     .when_some(c.all_songs.clone(), |el, id| {
-                        let route = Route::Collection(CardKind::Playlist, id);
+                        let route = Route::ArtistSongs(id, c.title.clone());
                         el.child(
                             div().flex().justify_center().child(
                                 button(
@@ -529,7 +529,7 @@ impl Root {
         let shared = std::rc::Rc::new(tracks.to_vec());
         let in_order = matches!(
             self.page().route,
-            Route::Collection(..) | Route::Playlist(_)
+            Route::Collection(..) | Route::ArtistSongs(..) | Route::Playlist(_)
         );
         div()
             .flex()

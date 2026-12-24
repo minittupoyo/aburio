@@ -54,6 +54,8 @@ pub enum Route {
     Search(String),
     Genre(String, String),
     Collection(CardKind, String),
+    /// 全曲プレイリストのIDとアーティスト名
+    ArtistSongs(String, String),
     Playlist(u64),
     Settings,
 }
@@ -69,6 +71,14 @@ pub enum Content {
     Collection(Box<Collection>),
     Playlist(u64),
     Settings,
+}
+
+fn collection_content(mut c: Collection, hide_videos: bool) -> Content {
+    if hide_videos {
+        c.tracks.retain(|t| !t.video);
+        c.queue.retain(|t| !t.video);
+    }
+    Content::Collection(Box::new(c))
 }
 
 pub struct Page {
@@ -325,13 +335,16 @@ impl Root {
                     Content::Search(results)
                 }),
                 Route::Genre(id, _) => api.genre(id).await.map(Content::Genre),
-                Route::Collection(kind, id) => api.collection(kind, id).await.map(|mut c| {
-                    if hide_videos {
-                        c.tracks.retain(|t| !t.video);
-                        c.queue.retain(|t| !t.video);
-                    }
-                    Content::Collection(Box::new(c))
-                }),
+                Route::Collection(kind, id) => api
+                    .collection(kind, id)
+                    .await
+                    .map(|c| collection_content(c, hide_videos)),
+                Route::ArtistSongs(id, name) => {
+                    api.collection(CardKind::Playlist, id).await.map(|mut c| {
+                        c.title = format!("{name}の曲");
+                        collection_content(c, hide_videos)
+                    })
+                }
                 Route::Library | Route::Playlist(_) | Route::Settings => unreachable!(),
             };
             let content = content.unwrap_or_else(|e| Content::Error(format!("{e:#}")));
