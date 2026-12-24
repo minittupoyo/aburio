@@ -22,6 +22,7 @@ enum Toggle {
     Lrclib,
     Reshuffle,
     HideVideos,
+    Scrobble,
 }
 
 impl Root {
@@ -34,6 +35,7 @@ impl Root {
             Toggle::Lrclib => &mut settings.lrclib,
             Toggle::Reshuffle => &mut settings.reshuffle_home,
             Toggle::HideVideos => &mut settings.hide_videos,
+            Toggle::Scrobble => &mut settings.scrobble,
         };
         *value = !*value;
         let on = *value;
@@ -61,7 +63,7 @@ impl Root {
                 self.radio_task = Task::ready(());
                 self.extend_queue(cx);
             }
-            Toggle::History | Toggle::Reshuffle => {}
+            Toggle::History | Toggle::Reshuffle | Toggle::Scrobble => {}
         }
         cx.notify();
     }
@@ -118,9 +120,9 @@ impl Root {
         };
 
         let token = if settings.listenbrainz_token.is_empty() {
-            "設定すると、聞いた曲の情報を送信します"
+            "スクロブルに必要です"
         } else {
-            "設定済みです。聞いた曲の情報を送信します"
+            "設定済みです"
         };
         let instance = if settings.listenbrainz_url.is_empty() {
             listenbrainz::DEFAULT_URL.to_string()
@@ -186,6 +188,13 @@ impl Root {
             (
                 "ListenBrainz",
                 vec![
+                    self.switch_row(
+                        Toggle::Scrobble,
+                        settings.scrobble,
+                        "スクロブル",
+                        "ユーザートークンを設定すると、聞いた曲の情報を送信します",
+                        cx,
+                    ),
                     setting_row("ユーザートークン", token, t)
                         .child(self.edit_button("listenbrainz-token", || Dialog::ListenBrainzToken, cx)),
                     setting_row("インスタンス", instance, t)

@@ -59,7 +59,7 @@ git push origin main v<バージョン>
 
 ## スクロブル
 
-設定の「ListenBrainz」にユーザートークンを入力すると、再生中の曲と、半分か4分以上聞いた曲を[ListenBrainz](https://listenbrainz.org)へ送信する。曲名、アーティスト名、アルバム名、曲の長さ、YouTube MusicのURLを送る。
+設定の「ListenBrainz」にユーザートークンを入力すると、再生中の曲と、半分か4分以上聞いた曲を[ListenBrainz](https://listenbrainz.org)へ送信する。曲名、アーティスト名、アルバム名、曲の長さ、YouTube MusicのURLを送る。「スクロブル」をオフにすると、トークンとインスタンスを残したまま送信を止める。
 
 「インスタンス」にAPIのURLを指定すると、互換サーバーを使える(MalojaとKoitoは`https://<ホスト>/apis/listenbrainz`)。トークンは`library.json`に平文で保存する。送信に失敗した曲は再送しない。
 

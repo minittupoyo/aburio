@@ -824,6 +824,9 @@ impl Root {
 
     /// `listened_at`がなければ再生中の通知
     fn scrobble(&mut self, listened_at: Option<u64>, cx: &mut Context<Self>) {
+        if !self.library.settings.scrobble {
+            return;
+        }
         let Some(account) = self.listenbrainz_account() else {
             return;
         };
