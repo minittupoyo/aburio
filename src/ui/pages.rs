@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use gpui::{
     AnimationExt, AnyElement, Context, Div, Focusable, FontWeight, MouseButton, SharedString,
-    SpringAnimation, Stateful, div, prelude::*, px, rgb,
+    SpringAnimation, Stateful, canvas, div, prelude::*, px, rgb,
 };
 
 use super::{
@@ -422,15 +422,50 @@ impl Root {
     /// 長い概要は3行で切り、展開できるようにする
     fn description(&self, text: &str, cx: &mut Context<Self>) -> Div {
         let t = &self.theme;
-        let expanded = self.page().expanded;
+        let page = self.page();
+        let expanded = page.expanded;
         let long = is_long(text);
         let body = div().text_color(t.on_surface_variant);
-        let body = if expanded || !long {
-            body.child(text.to_string())
-        } else {
+        let body = if long {
+            let full = SharedString::from(text.to_string());
             // 行数の制限は段落ごとに効くので、改行をまとめる
             let joined: Vec<_> = text.split_whitespace().collect();
-            body.line_clamp(3).text_ellipsis().child(joined.join(" "))
+            let joined = SharedString::from(joined.join(" "));
+            let heights = page.description_heights.clone();
+            body.overflow_hidden()
+                .with_spring(
+                    ("description", page.id as usize),
+                    SpringAnimation::new(theme::spatial_default()).to(if expanded {
+                        1.
+                    } else {
+                        0.
+                    }),
+                    move |el, v: f32| {
+                        let v = v.clamp(0., 1.);
+                        let closed = v < 0.001;
+                        let index = usize::from(!closed);
+                        let store = heights.clone();
+                        let text = div().relative().flex_none();
+                        let text = if closed {
+                            text.line_clamp(3).text_ellipsis().child(joined.clone())
+                        } else {
+                            text.child(full.clone())
+                        };
+                        let measure = canvas(
+                            move |bounds, _, _| store[index].set(bounds.size.height),
+                            |_, _, _, _| {},
+                        );
+                        let text = text.child(measure.absolute().top_0().left_0().size_full());
+                        // 開閉の途中だけ高さを固定する
+                        let from = heights[0].get();
+                        let to = heights[1].get().max(from);
+                        el.when(!closed && v < 0.999, |el| el.h(from + (to - from) * v))
+                            .child(text)
+                    },
+                )
+                .into_any_element()
+        } else {
+            body.child(text.to_string()).into_any_element()
         };
         div()
             .flex()

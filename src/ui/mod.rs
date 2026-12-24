@@ -88,6 +88,8 @@ pub struct Page {
     pub scroll: ScrollHandle,
     /// 概要を全文表示しているか
     pub expanded: bool,
+    /// 開閉の動きに使う概要の高さ。閉じた状態と全文の順
+    pub description_heights: Rc<[Cell<Pixels>; 2]>,
     /// 横スクロールする棚ごとの状態。キーは見出し
     pub shelf_scrolls: RefCell<HashMap<String, ShelfScroll>>,
 }
@@ -291,6 +293,7 @@ impl Root {
             content: Content::Loading,
             scroll: ScrollHandle::new(),
             expanded: false,
+            description_heights: Default::default(),
             shelf_scrolls: Default::default(),
         });
         self.load_page(cx);
