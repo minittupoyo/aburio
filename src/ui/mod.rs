@@ -7,6 +7,9 @@ mod pages;
 mod player_bar;
 mod playlist;
 mod settings;
+mod titlebar;
+
+pub use titlebar::CUSTOM_TITLEBAR;
 
 use std::{
     cell::Cell,
@@ -838,6 +841,7 @@ impl Render for Root {
             })
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
+            .when(CUSTOM_TITLEBAR, |el| el.child(self.render_top_bar(cx)))
             .child(
                 div()
                     .flex()
@@ -854,6 +858,10 @@ impl Render for Root {
             .when_some(self.render_dialog(cx), |el, dialog| el.child(dialog))
             .when_some(self.message.clone(), |el, message| {
                 el.child(self.render_snackbar(message))
+            })
+            // ダイアログ表示中も操作できるように最前面に置く
+            .when(cfg!(target_os = "windows"), |el| {
+                el.child(self.render_window_controls(window, cx))
             })
     }
 }

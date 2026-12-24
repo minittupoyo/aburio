@@ -7,7 +7,13 @@ use gpui::{
     SpringAnimation, Stateful, div, prelude::*, px, rgb,
 };
 
-use super::{Content, Panel, Root, Route, components::*, menu::Origin, playlist::Dialog};
+use super::{
+    Content, Panel, Root, Route,
+    components::*,
+    menu::Origin,
+    playlist::Dialog,
+    titlebar::{self, CUSTOM_TITLEBAR, drag_area},
+};
 use crate::{
     lyrics::{self, Lyrics},
     model::{Artist, Card, CardKind, Shelf, Track, format_time},
@@ -41,7 +47,7 @@ impl Root {
             .items_center()
             .gap_3()
             .w(px(96.))
-            .pt_6()
+            .when(!CUSTOM_TITLEBAR, |el| el.pt_6())
             .children(items.into_iter().map(|(route, name, label)| {
                 let selected = current == Some(&route);
                 let (name, color) = if selected {
@@ -270,11 +276,11 @@ impl Root {
             .flex_col()
             .flex_1()
             .min_w_0()
-            .mt_2()
+            .when(!CUSTOM_TITLEBAR, |el| el.mt_2())
             .mr_2()
             .rounded(px(28.))
             .bg(t.surface)
-            .child(self.render_top_bar(cx))
+            .when(!CUSTOM_TITLEBAR, |el| el.child(self.render_top_bar(cx)))
             .child(
                 div()
                     .id(("page", page.id as usize))
@@ -285,7 +291,13 @@ impl Root {
                     // 横方向の操作で縦に動かないようにする
                     .restrict_scroll_to_axis()
                     .px_8()
-                    .pt_2()
+                    .map(|el| {
+                        if CUSTOM_TITLEBAR {
+                            el.pt_6()
+                        } else {
+                            el.pt_2()
+                        }
+                    })
                     .pb_8()
                     .child({
                         let loaded = !matches!(page.content, Content::Loading);
@@ -295,14 +307,22 @@ impl Root {
             )
     }
 
-    fn render_top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// 自前のタイトルバーでは全幅に置き、余白をドラッグ領域にする
+    pub(super) fn render_top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = &self.theme;
         div()
             .flex()
             .flex_none()
             .items_center()
-            .px_6()
-            .py_3()
+            .map(|el| {
+                if CUSTOM_TITLEBAR {
+                    // レールの幅と本文の余白に左端を揃える
+                    el.h(px(titlebar::HEIGHT))
+                        .child(drag_area("drag-start").flex_none().w(px(128.)))
+                } else {
+                    el.px_6().py_3()
+                }
+            })
             .child(
                 div()
                     .flex_none()
@@ -353,6 +373,10 @@ impl Root {
                         )
                     }),
             )
+            .when(CUSTOM_TITLEBAR, |el| {
+                el.child(drag_area("drag-end").flex_1().min_w(px(48.)))
+                    .child(div().flex_none().w(px(titlebar::CONTROLS_WIDTH)))
+            })
     }
 
     fn render_error(&self, error: &str, cx: &mut Context<Self>) -> AnyElement {
@@ -913,7 +937,7 @@ impl Root {
             .flex_none()
             .gap_3()
             .w(px(340.))
-            .mt_2()
+            .when(!CUSTOM_TITLEBAR, |el| el.mt_2())
             .mr_2()
             .p_3()
             .rounded(px(28.))
