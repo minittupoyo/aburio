@@ -22,8 +22,8 @@ use std::{
 
 use futures::{StreamExt, channel::mpsc};
 use gpui::{
-    App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable, Font, FontFallbacks,
-    KeyDownEvent, Pixels, ScrollHandle, Task, Window, div, font, point, prelude::*, px,
+    App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Pixels,
+    ScrollHandle, Task, Window, div, point, prelude::*, px,
 };
 
 use souvlaki::{MediaControlEvent, SeekDirection};
@@ -847,11 +847,7 @@ impl Render for Root {
             .bg(t.surface_container_low)
             .text_color(t.on_surface)
             .text_size(px(14.))
-            // 日本語はNoto Sans JPで描画する
-            .font(Font {
-                fallbacks: Some(FontFallbacks::from_fonts(vec!["Noto Sans JP".into()])),
-                ..font("Google Sans Flex")
-            })
+            .font(components::ui_font())
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .when(CUSTOM_TITLEBAR, |el| el.child(self.render_top_bar(cx)))

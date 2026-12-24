@@ -22,6 +22,14 @@ use crate::{
 
 pub(super) const CARD_SIZE: f32 = 160.;
 
+pub(super) fn like_label(liked: bool) -> &'static str {
+    if liked {
+        "お気に入りから削除"
+    } else {
+        "お気に入りに追加"
+    }
+}
+
 /// 曲の一覧の種類
 #[derive(Clone, Copy)]
 pub(super) enum ListKind {
@@ -344,7 +352,7 @@ impl Root {
                     .flex_none()
                     .overflow_hidden()
                     .child(
-                        icon_button("back", "arrow_back", 48., ButtonStyle::Standard, t)
+                        icon_button("back", "arrow_back", "戻る", 48., ButtonStyle::Standard, t)
                             .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
                     )
                     .with_spring(
@@ -380,12 +388,20 @@ impl Root {
                     .child(div().flex_1().min_w_0().child(self.input.clone()))
                     .when(!self.input.read(cx).is_empty(), |el| {
                         el.pr_2().child(
-                            icon_button("clear", "close", 40., ButtonStyle::Standard, t).on_click(
-                                cx.listener(|this, _, window, cx| {
+                            icon_button(
+                                "clear",
+                                "close",
+                                "入力を消去",
+                                40.,
+                                ButtonStyle::Standard,
+                                t,
+                            )
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
                                     this.input.update(cx, |input, cx| input.clear(window, cx));
                                     window.focus(&this.input.focus_handle(cx), cx);
-                                }),
-                            ),
+                                },
+                            )),
                         )
                     }),
             )
@@ -603,6 +619,7 @@ impl Root {
                     .id((key, id.1))
                     .truncate()
                     .text_color(sub)
+                    .tooltip(tip(text.clone(), t))
                     .when_some(route, |el, route| {
                         el.cursor_pointer()
                             .hover(|s| s.underline())
@@ -642,10 +659,14 @@ impl Root {
                     .flex_1()
                     .min_w_0()
                     .child(
-                        div()
-                            .truncate()
-                            .font_weight(FontWeight::BOLD)
-                            .child(track.title.clone()),
+                        div().flex().child(
+                            div()
+                                .id(("title", id.1))
+                                .truncate()
+                                .font_weight(FontWeight::BOLD)
+                                .tooltip(tip(track.title.clone(), t))
+                                .child(track.title.clone()),
+                        ),
                     )
                     .child(self.artist_links(&track.artists, "", cx).text_color(sub)),
             )
@@ -666,6 +687,7 @@ impl Root {
                         icon_button(
                             ("next", id.1),
                             "playlist_play",
+                            "次に再生",
                             40.,
                             ButtonStyle::Standard,
                             t,
@@ -676,24 +698,46 @@ impl Root {
                         })),
                     )
                     .child(
-                        icon_button(("add", id.1), "playlist_add", 40., ButtonStyle::Standard, t)
-                            .on_click(cx.listener(move |this, _, window, cx| {
+                        icon_button(
+                            ("add", id.1),
+                            "playlist_add",
+                            "プレイリストに追加",
+                            40.,
+                            ButtonStyle::Standard,
+                            t,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 let dialog = Dialog::Add(Box::new(add_track.clone()));
                                 this.open_dialog(dialog, window, cx);
-                            })),
+                            },
+                        )),
                     )
                     .when(!matches!(kind, ListKind::Plain), |el| {
                         el.child(
-                            icon_button(("remove", id.1), "close", 40., ButtonStyle::Standard, t)
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                            icon_button(
+                                ("remove", id.1),
+                                "close",
+                                if matches!(kind, ListKind::History) {
+                                    "再生履歴から削除"
+                                } else {
+                                    "プレイリストから削除"
+                                },
+                                40.,
+                                ButtonStyle::Standard,
+                                t,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
                                     cx.stop_propagation();
                                     if let ListKind::Playlist(playlist) = kind {
                                         this.remove_from_playlist(playlist, index, cx);
                                     } else if let Some(id) = &remove_id {
                                         this.remove_from_history(id, cx);
                                     }
-                                })),
+                                },
+                            )),
                         )
                     }),
             )
@@ -701,6 +745,7 @@ impl Root {
                 icon_button(
                     ("like", id.1),
                     if liked { "favorite-fill" } else { "favorite" },
+                    like_label(liked),
                     40.,
                     ButtonStyle::Standard,
                     t,
@@ -741,6 +786,7 @@ impl Root {
                 div()
                     .id(("artist", i))
                     .truncate()
+                    .tooltip(tip(artist.name.clone(), &self.theme))
                     .when_some(route, |el, route| {
                         el.cursor_pointer()
                             .hover(|s| s.underline())
@@ -781,6 +827,7 @@ impl Root {
             icon_button(
                 SharedString::from(format!("{name}-{title}")),
                 name,
+                if direction > 0. { "前へ" } else { "次へ" },
                 32.,
                 ButtonStyle::Standard,
                 &self.theme,
@@ -857,11 +904,14 @@ impl Root {
             .on_click(cx.listener(move |this, _, _, cx| this.navigate(route.clone(), cx)))
             .child(artwork(&card.thumb, CARD_SIZE, radius, t))
             .child(
-                div()
-                    .pt_1()
-                    .truncate()
-                    .font_weight(FontWeight::BOLD)
-                    .child(card.title.clone()),
+                div().flex().pt_1().child(
+                    div()
+                        .id("card-title")
+                        .truncate()
+                        .font_weight(FontWeight::BOLD)
+                        .tooltip(tip(card.title.clone(), t))
+                        .child(card.title.clone()),
+                ),
             )
             .child(
                 self.artist_links(&card.artists, &card.subtitle, cx)
@@ -1133,10 +1183,14 @@ impl Root {
                     .flex_1()
                     .min_w_0()
                     .child(
-                        div()
-                            .truncate()
-                            .font_weight(FontWeight::BOLD)
-                            .child(track.title.clone()),
+                        div().flex().child(
+                            div()
+                                .id("queue-title")
+                                .truncate()
+                                .font_weight(FontWeight::BOLD)
+                                .tooltip(tip(track.title.clone(), t))
+                                .child(track.title.clone()),
+                        ),
                     )
                     .child(
                         self.artist_links(&track.artists, "", cx)
@@ -1145,15 +1199,23 @@ impl Root {
                     ),
             )
             .when(!current, |el| {
-                el.child(div().invisible().group_hover(group, |s| s.visible()).child(
-                    icon_button(("remove", i), "close", 32., ButtonStyle::Standard, t).on_click(
-                        cx.listener(move |this, _, _, cx| {
+                el.child(
+                    div().invisible().group_hover(group, |s| s.visible()).child(
+                        icon_button(
+                            ("remove", i),
+                            "close",
+                            "キューから削除",
+                            32.,
+                            ButtonStyle::Standard,
+                            t,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.queue.remove(i);
                             cx.notify();
-                        }),
+                        })),
                     ),
-                ))
+                )
             })
     }
 

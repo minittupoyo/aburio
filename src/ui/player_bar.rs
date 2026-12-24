@@ -7,7 +7,7 @@ use gpui::{
     Pixels, Point, SharedString, SpringAnimation, canvas, div, prelude::*, px,
 };
 
-use super::{Panel, Root, Route, components::*, menu::Origin};
+use super::{Panel, Root, Route, components::*, menu::Origin, pages::like_label};
 use crate::{
     model::{CardKind, format_time},
     queue::Repeat,
@@ -49,6 +49,10 @@ impl Root {
             .min_w_0()
             .when_some(track, |el, track| {
                 let like = track.clone();
+                let album_tip = track
+                    .album
+                    .as_ref()
+                    .map(|a| format!("アルバム: {}", a.name));
                 let album = track
                     .album
                     .as_ref()
@@ -67,7 +71,11 @@ impl Root {
                     MouseButton::Right,
                     self.context_menu(track, Origin::List, cx),
                 )
-                .child(open_album("bar-artwork", cx).child(artwork(&track.thumb, 64., 16., t)))
+                .child(
+                    open_album("bar-artwork", cx)
+                        .when_some(album_tip, |el, text| el.tooltip(tip(text, t)))
+                        .child(artwork(&track.thumb, 64., 16., t)),
+                )
                 .child(
                     div()
                         .flex()
@@ -81,6 +89,7 @@ impl Root {
                                     .text_size(px(16.))
                                     .font_weight(FontWeight::BOLD)
                                     .when(album.is_some(), |el| el.hover(|s| s.underline()))
+                                    .tooltip(tip(track.title.clone(), t))
                                     .child(track.title.clone()),
                             ),
                         )
@@ -93,6 +102,7 @@ impl Root {
                     icon_button(
                         "bar-like",
                         if liked { "favorite-fill" } else { "favorite" },
+                        like_label(liked),
                         40.,
                         ButtonStyle::Standard,
                         t,
@@ -123,6 +133,7 @@ impl Root {
             .bg(t.primary)
             .cursor_pointer()
             .hover(|s| s.bg(t.primary.opacity(0.9)))
+            .tooltip(tip(if playing { "一時停止" } else { "再生" }, t))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx)))
             .child(if self.is_busy() {
                 loading_indicator("buffering", 32., t.on_primary).into_any_element()
@@ -149,6 +160,11 @@ impl Root {
                 icon_button(
                     "shuffle",
                     "shuffle",
+                    if self.queue.shuffle {
+                        "シャッフル: オン"
+                    } else {
+                        "シャッフル: オフ"
+                    },
                     40.,
                     toggle_style(self.queue.shuffle),
                     t,
@@ -159,13 +175,27 @@ impl Root {
                 })),
             )
             .child(
-                icon_button("previous", "skip_previous-fill", 48., ButtonStyle::Tonal, t)
-                    .on_click(cx.listener(|this, _, _, cx| this.previous(cx))),
+                icon_button(
+                    "previous",
+                    "skip_previous-fill",
+                    "前の曲",
+                    48.,
+                    ButtonStyle::Tonal,
+                    t,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.previous(cx))),
             )
             .child(play_button)
             .child(
-                icon_button("next", "skip_next-fill", 48., ButtonStyle::Tonal, t)
-                    .on_click(cx.listener(|this, _, _, cx| this.next(cx))),
+                icon_button(
+                    "next",
+                    "skip_next-fill",
+                    "次の曲",
+                    48.,
+                    ButtonStyle::Tonal,
+                    t,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.next(cx))),
             )
             .child(
                 icon_button(
@@ -174,6 +204,11 @@ impl Root {
                         "repeat_one"
                     } else {
                         "repeat"
+                    },
+                    match self.queue.repeat {
+                        Repeat::Off => "リピート: オフ",
+                        Repeat::All => "リピート: すべて",
+                        Repeat::One => "リピート: 1曲",
                     },
                     40.,
                     toggle_style(self.queue.repeat != Repeat::Off),
@@ -257,6 +292,11 @@ impl Root {
                     } else {
                         "volume_up"
                     },
+                    if self.muted {
+                        "ミュート解除"
+                    } else {
+                        "ミュート"
+                    },
                     40.,
                     ButtonStyle::Standard,
                     t,
@@ -269,6 +309,7 @@ impl Root {
                     .w(px(120.))
                     .h(px(28.))
                     .cursor_pointer()
+                    .tooltip(tip(format!("音量: {:.0}%", volume * 100.), t))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, e: &MouseDownEvent, _, cx| {
@@ -297,6 +338,7 @@ impl Root {
                 icon_button(
                     "toggle-queue",
                     "queue_music",
+                    "キュー",
                     40.,
                     toggle_style(self.panel == Some(Panel::Queue)),
                     t,
@@ -307,6 +349,7 @@ impl Root {
                 icon_button(
                     "toggle-lyrics",
                     "lyrics",
+                    "歌詞",
                     40.,
                     toggle_style(self.panel == Some(Panel::Lyrics)),
                     t,

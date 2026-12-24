@@ -3,10 +3,11 @@
 use std::{f32::consts::TAU, sync::Arc, time::Duration};
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Bounds, Div, ElementId, FontFeatures, FontWeight,
-    Hsla, Interactivity, LineCap, LineJoin, MouseButton, ObjectFit, PathBuilder, PathStyle, Pixels,
-    SharedString, SpringAnimation, Stateful, StrokeOptions, StyleRefinement, Svg, Window, canvas,
-    div, fill, img, point, prelude::*, px, sampled_easing, size, svg,
+    Animation, AnimationExt, AnyElement, AnyView, App, AppContext, Bounds, Context, Div, ElementId,
+    Font, FontFallbacks, FontFeatures, FontWeight, Hsla, Interactivity, LineCap, LineJoin,
+    MouseButton, ObjectFit, PathBuilder, PathStyle, Pixels, SharedString, SpringAnimation,
+    Stateful, StrokeOptions, StyleRefinement, Svg, Window, canvas, div, fill, font, img, point,
+    prelude::*, px, sampled_easing, size, svg,
 };
 
 use crate::{
@@ -97,9 +98,56 @@ impl RenderOnce for Pressable {
     }
 }
 
+/// 日本語はNoto Sans JPで描画する
+pub fn ui_font() -> Font {
+    Font {
+        fallbacks: Some(FontFallbacks::from_fonts(vec!["Noto Sans JP".into()])),
+        ..font("Google Sans Flex")
+    }
+}
+
+struct Tooltip {
+    text: SharedString,
+    bg: Hsla,
+    fg: Hsla,
+}
+
+impl Render for Tooltip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        // カーソルに重ならないように下へずらす
+        div().pt_2().child(
+            div()
+                .max_w(px(360.))
+                .px_2()
+                .py_1()
+                .rounded(px(8.))
+                .bg(self.bg)
+                .text_color(self.fg)
+                .font(ui_font())
+                .text_size(px(12.))
+                .shadow_md()
+                .child(self.text.clone()),
+        )
+    }
+}
+
+/// `tooltip`に渡すハンドラ
+pub fn tip(
+    text: impl Into<SharedString>,
+    t: &Theme,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let text = text.into();
+    let (bg, fg) = (t.inverse_surface, t.inverse_on_surface);
+    move |_, cx| {
+        let text = text.clone();
+        cx.new(|_| Tooltip { text, bg, fg }).into()
+    }
+}
+
 pub fn icon_button(
     id: impl Into<ElementId>,
     name: &str,
+    label: &'static str,
     size: f32,
     style: ButtonStyle,
     t: &Theme,
@@ -123,6 +171,7 @@ pub fn icon_button(
         .bg(bg)
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
+        .tooltip(tip(label, t))
         .child(icon(name, size * 0.55, fg))
 }
 

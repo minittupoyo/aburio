@@ -235,11 +235,14 @@ impl Root {
             .on_click(cx.listener(move |this, _, _, cx| this.navigate(route.clone(), cx)))
             .child(artwork(&cover(playlist), CARD_SIZE, 20., t))
             .child(
-                div()
-                    .pt_1()
-                    .truncate()
-                    .font_weight(FontWeight::BOLD)
-                    .child(playlist.name.clone()),
+                div().flex().pt_1().child(
+                    div()
+                        .id("card-title")
+                        .truncate()
+                        .font_weight(FontWeight::BOLD)
+                        .tooltip(tip(playlist.name.clone(), t))
+                        .child(playlist.name.clone()),
+                ),
             )
             .child(
                 div()
@@ -291,6 +294,7 @@ impl Root {
                                 icon_button(
                                     "rename-playlist",
                                     "edit",
+                                    "名前を変更",
                                     56.,
                                     ButtonStyle::Standard,
                                     t,
@@ -305,6 +309,7 @@ impl Root {
                                 icon_button(
                                     "delete-playlist",
                                     "delete",
+                                    "プレイリストを削除",
                                     56.,
                                     ButtonStyle::Standard,
                                     t,
@@ -531,6 +536,7 @@ impl Root {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.add_to_playlist(id, track.clone(), window, cx);
                     }))
+                    .tooltip(tip(playlist.name.clone(), t))
                     .child(artwork(&cover(playlist), 40., 8., t))
                     .child(
                         div()
