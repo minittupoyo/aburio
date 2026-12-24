@@ -14,6 +14,8 @@ pub struct Track {
     pub album: Option<Link>,
     pub duration: Option<u32>,
     pub thumb: String,
+    #[serde(default)]
+    pub video: bool,
 }
 
 impl Track {

@@ -309,17 +309,25 @@ impl Root {
             self.api.clear_home();
         }
         let api = self.api.clone();
-        let seeds = quick::seeds(&self.library.history, &self.library.likes);
+        let hide_videos = self.library.settings.hide_videos;
+        let seeds = quick::seeds(&self.library.history, &self.library.likes, hide_videos);
         cx.spawn(async move |this, cx| {
             let content = match route {
-                Route::Home => api.home(seeds).await.map(Content::Home),
+                Route::Home => api.home(seeds, hide_videos).await.map(Content::Home),
                 Route::Explore => api.explore().await.map(Content::Explore),
-                Route::Search(q) => api.search(q).await.map(Content::Search),
+                Route::Search(q) => api.search(q).await.map(|mut results| {
+                    if hide_videos {
+                        results.tracks.retain(|t| !t.video);
+                    }
+                    Content::Search(results)
+                }),
                 Route::Genre(id, _) => api.genre(id).await.map(Content::Genre),
-                Route::Collection(kind, id) => api
-                    .collection(kind, id)
-                    .await
-                    .map(|c| Content::Collection(Box::new(c))),
+                Route::Collection(kind, id) => api.collection(kind, id).await.map(|mut c| {
+                    if hide_videos {
+                        c.tracks.retain(|t| !t.video);
+                    }
+                    Content::Collection(Box::new(c))
+                }),
                 Route::Library | Route::Playlist(_) | Route::Settings => unreachable!(),
             };
             let content = content.unwrap_or_else(|e| Content::Error(format!("{e:#}")));
@@ -456,12 +464,13 @@ impl Root {
         if self.queue.tracks.len() > self.queue.index + 2 {
             return;
         }
-        let Some(id) = self.queue.current().map(|t| t.id.clone()) else {
+        let Some(seed) = self.queue.current().cloned() else {
             return;
         };
         let api = self.api.clone();
+        let hide_videos = self.library.settings.hide_videos;
         self.radio_task = cx.spawn(async move |this, cx| {
-            let tracks = api.radio(id).await;
+            let tracks = api.radio(seed, hide_videos).await;
             let _ = this.update(cx, |this, cx| {
                 match tracks {
                     Ok(tracks) => this.queue.append(tracks),

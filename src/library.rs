@@ -53,6 +53,7 @@ pub struct Settings {
     pub artwork_color: bool,
     pub lrclib: bool,
     pub reshuffle_home: bool,
+    pub hide_videos: bool,
     pub image_cache_mb: usize,
 }
 
@@ -64,6 +65,7 @@ impl Default for Settings {
             artwork_color: true,
             lrclib: true,
             reshuffle_home: false,
+            hide_videos: false,
             image_cache_mb: 96,
         }
     }

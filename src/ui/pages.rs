@@ -250,6 +250,12 @@ impl Root {
                     .flex_col()
                     .gap_8()
                     .child(header)
+                    .when(
+                        self.library.settings.hide_videos
+                            && c.kind == CardKind::Playlist
+                            && c.tracks.is_empty(),
+                        |el| el.child("動画を非表示にしているため、表示できる曲がありません"),
+                    )
                     .child(self.track_list("collection", &c.tracks, ListKind::Plain, cx))
                     .children(self.shelves(&c.shelves, cx))
                     .into_any_element()

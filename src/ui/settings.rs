@@ -20,6 +20,7 @@ enum Toggle {
     Color,
     Lrclib,
     Reshuffle,
+    HideVideos,
 }
 
 impl Root {
@@ -31,6 +32,7 @@ impl Root {
             Toggle::Color => &mut settings.artwork_color,
             Toggle::Lrclib => &mut settings.lrclib,
             Toggle::Reshuffle => &mut settings.reshuffle_home,
+            Toggle::HideVideos => &mut settings.hide_videos,
         };
         *value = !*value;
         let on = *value;
@@ -52,6 +54,11 @@ impl Root {
                 self.api.clear_lyrics();
                 self.lyrics_id.clear();
                 self.load_lyrics(cx);
+            }
+            Toggle::HideVideos => {
+                self.api.clear_home();
+                self.radio_task = Task::ready(());
+                self.extend_queue(cx);
             }
             Toggle::History | Toggle::Reshuffle => {}
         }
@@ -137,6 +144,13 @@ impl Root {
                         settings.artwork_color,
                         "ジャケットに合わせた配色",
                         "再生中の曲のジャケットから配色を作ります",
+                        cx,
+                    ),
+                    self.switch_row(
+                        Toggle::HideVideos,
+                        settings.hide_videos,
+                        "動画を非表示",
+                        "検索結果、アーティストやプレイリストのページ、自動追加する曲などから動画を除きます",
                         cx,
                     ),
                     self.switch_row(

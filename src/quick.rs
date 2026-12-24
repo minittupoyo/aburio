@@ -14,7 +14,7 @@ fn artist(track: &Track) -> &str {
 }
 
 /// 最近の再生とお気に入りから、アーティストが重ならないように起点の曲を選ぶ
-pub fn seeds(history: &[Track], likes: &[Track]) -> Vec<String> {
+pub fn seeds(history: &[Track], likes: &[Track], hide_videos: bool) -> Vec<String> {
     let mut random = std::time::UNIX_EPOCH
         .elapsed()
         .map_or(1, |d| d.as_nanos() as u64 | 1);
@@ -23,6 +23,7 @@ pub fn seeds(history: &[Track], likes: &[Track]) -> Vec<String> {
         .iter()
         .take(RECENT)
         .chain(likes)
+        .filter(|t| !(hide_videos && t.video))
         .filter(|t| ids.insert(&t.id))
         .collect();
     let mut artists = HashSet::new();
@@ -87,7 +88,11 @@ mod tests {
     #[test]
     fn picks_seeds_of_distinct_artists() {
         let history = [track("1", "a"), track("2", "a"), track("3", "b")];
-        let seeds = seeds(&history, &[track("3", "b"), track("4", "c")]);
+        let video = Track {
+            video: true,
+            ..track("5", "d")
+        };
+        let seeds = seeds(&history, &[track("3", "b"), track("4", "c"), video], true);
         assert_eq!(seeds.len(), 3);
         assert!(seeds.contains(&"3".to_string()));
         assert!(seeds.contains(&"4".to_string()));
