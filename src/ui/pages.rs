@@ -237,8 +237,8 @@ impl Root {
                                 div()
                                     .flex()
                                     .gap_2()
-                                    .when(!c.tracks.is_empty(), |el| {
-                                        el.child(self.play_buttons(&c.tracks, cx))
+                                    .when(!c.playable().is_empty(), |el| {
+                                        el.child(self.play_buttons(c.playable(), cx))
                                     })
                                     .when_some(artist, |el, artist| {
                                         el.child(self.favorite_button(artist, cx))
@@ -508,7 +508,15 @@ impl Root {
                     .when(i + 1 == tracks.len(), |el| el.rounded_b(px(20.)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if in_order {
-                            this.play_tracks(all.to_vec(), i, cx);
+                            let (tracks, index) = match &this.page().content {
+                                Content::Collection(c) => {
+                                    let list = c.playable();
+                                    let found = list.iter().position(|t| t.id == all[i].id);
+                                    found.map_or((all.to_vec(), i), |at| (list.to_vec(), at))
+                                }
+                                _ => (all.to_vec(), i),
+                            };
+                            this.play_tracks(tracks, index, cx);
                         } else {
                             // 1曲だけのキューはその曲のラジオで補充される
                             this.play_tracks(vec![all[i].clone()], 0, cx);

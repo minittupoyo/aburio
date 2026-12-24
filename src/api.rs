@@ -1,4 +1,4 @@
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use anyhow::Result;
 use futures::future::join_all;
@@ -30,7 +30,19 @@ pub struct Collection {
     pub description: String,
     pub thumb: String,
     pub tracks: Vec<Track>,
+    /// 再生時のキュー。表示している曲と異なる場合のみ入れる
+    pub queue: Vec<Track>,
     pub shelves: Vec<Shelf>,
+}
+
+impl Collection {
+    pub fn playable(&self) -> &[Track] {
+        if self.queue.is_empty() {
+            &self.tracks
+        } else {
+            &self.queue
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -328,6 +340,8 @@ impl Api {
         }
         net::run(async move {
             let q = self.q();
+            // 一部の取得に失敗した結果はキャッシュしない
+            let mut complete = true;
             let collection = match kind {
                 CardKind::Album => {
                     let a = q.music_album(id).await?;
@@ -347,6 +361,7 @@ impl Api {
                         description: String::new(),
                         thumb: cover,
                         tracks: list,
+                        queue: Vec::new(),
                         shelves: shelf("他のバージョン", a.variants.into_iter().map(album_card))
                             .into_iter()
                             .collect(),
@@ -362,6 +377,7 @@ impl Api {
                         description: String::new(),
                         thumb: thumb(&p.thumbnail),
                         tracks: tracks(p.tracks.items),
+                        queue: Vec::new(),
                         shelves: Vec::new(),
                     }
                 }
@@ -380,6 +396,22 @@ impl Api {
                             a.similar_artists.into_iter().map(artist_card),
                         ),
                     ];
+                    let top = tracks(a.tracks);
+                    // ページには人気の曲しかないので、全曲のプレイリストをキューに使う
+                    let mut queue = Vec::new();
+                    if let Some(id) = a.tracks_playlist_id {
+                        match q.music_playlist(id).await {
+                            Ok(p) => queue = tracks(p.tracks.items),
+                            Err(e) => {
+                                eprintln!("アーティストの全曲を取得できません: {e:#}");
+                                complete = false;
+                            }
+                        }
+                    }
+                    if !queue.is_empty() {
+                        let ids: HashSet<_> = queue.iter().map(|t| t.id.clone()).collect();
+                        queue.extend(top.iter().filter(|t| !ids.contains(&t.id)).cloned());
+                    }
                     Collection {
                         kind,
                         title: a.name,
@@ -389,12 +421,15 @@ impl Api {
                             .unwrap_or_default(),
                         description: a.description.unwrap_or_default(),
                         thumb: thumb(&a.header_image),
-                        tracks: tracks(a.tracks),
+                        tracks: top,
+                        queue,
                         shelves: shelves.into_iter().flatten().collect(),
                     }
                 }
             };
-            self.cache.collections.insert(key, collection.clone());
+            if complete {
+                self.cache.collections.insert(key, collection.clone());
+            }
             Ok(collection)
         })
         .await

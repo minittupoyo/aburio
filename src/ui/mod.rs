@@ -325,6 +325,7 @@ impl Root {
                 Route::Collection(kind, id) => api.collection(kind, id).await.map(|mut c| {
                     if hide_videos {
                         c.tracks.retain(|t| !t.video);
+                        c.queue.retain(|t| !t.video);
                     }
                     Content::Collection(Box::new(c))
                 }),
