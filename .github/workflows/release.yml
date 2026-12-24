@@ -1,0 +1,71 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  check-version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - if: github.ref_type == 'tag'
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
+            exit 1
+          fi
+
+  build:
+    needs: check-version
+    uses: ./.github/workflows/build.yml
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          path: ${{ runner.temp }}/artifacts
+      - name: Collect assets
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          artifacts=$RUNNER_TEMP/artifacts
+          assets=$RUNNER_TEMP/assets
+          mkdir -p "$assets"
+          cp "$artifacts"/*-installer/* "$assets/"
+          for arch in x86_64 aarch64; do
+            name=aburio-$version-linux-$arch
+            dir=$RUNNER_TEMP/$name
+            cp -r "$artifacts/aburio-linux-$arch" "$dir"
+            mv "$dir/target/release/aburio" "$dir/"
+            rm -r "$dir/target"
+            # artifactは実行権限を保持しない
+            chmod +x "$dir/aburio"
+            tar -C "$RUNNER_TEMP" -czf "$assets/$name.tar.gz" "$name"
+          done
+          name=aburio-$version-windows-x86_64
+          dir=$RUNNER_TEMP/$name
+          cp -r "$artifacts/aburio-windows-x86_64" "$dir"
+          mv "$dir/target/release/aburio.exe" "$dir/"
+          rm -r "$dir/target"
+          (cd "$RUNNER_TEMP" && zip -qr "$assets/$name.zip" "$name")
+          (cd "$assets" && sha256sum -- * > ../SHA256SUMS && mv ../SHA256SUMS .)
+          ls -l "$assets"
+      - name: Create draft release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          previous=$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_REF_NAME^" 2>/dev/null || true)
+          git log --no-merges --format='- %s' "${previous:+$previous..}$GITHUB_REF_NAME" |
+            grep -E '^- (feat|fix|perf)' > "$RUNNER_TEMP/notes.md" || true
+          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/assets/* \
+            --draft --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"

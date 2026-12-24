@@ -42,6 +42,17 @@ install -Dm644 packaging/aburio.desktop ~/.local/share/applications/aburio.deskt
 install -Dm644 assets/app/aburio.svg ~/.local/share/icons/hicolor/scalable/apps/aburio.svg
 ```
 
+## リリース
+
+`Cargo.toml`と`Cargo.lock`のバージョンを更新してコミットし、同じバージョンのタグをpushする。
+
+```sh
+git tag v<バージョン>
+git push origin main v<バージョン>
+```
+
+`.github/workflows/release.yml`が各環境をビルドし、インストーラー、Linuxのtar.gz、Windowsのzip、`SHA256SUMS`を付けたリリースを下書きで作る。内容を確認してから公開する。Actionsの画面から手動で実行すると、リリースは作らず添付ファイルの生成だけを確認できる。
+
 ## 歌詞
 
 [LRCLIB](https://lrclib.net)の同期歌詞を表示し、行を押すとその位置へ移動する。見つからない場合はYouTube Musicの歌詞を表示する。歌詞パネルを開くと、曲名、アーティスト名、アルバム名、曲の長さをLRCLIBへ送る。
