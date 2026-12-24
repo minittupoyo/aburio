@@ -20,9 +20,18 @@ mod ui;
 use std::sync::Arc;
 
 use gpui::{
-    App, AppContext, Bounds, QuitMode, TaskExt, TitlebarOptions, WindowBounds, WindowOptions,
-    point, px, size,
+    App, AppContext, Bounds, KeyBinding, Menu, MenuItem, QuitMode, TaskExt, TitlebarOptions,
+    WindowBounds, WindowOptions, actions, point, px, size,
 };
+
+actions!(aburio, [Quit]);
+
+// macOSはメニューを登録しないと⌘Qが効かない
+fn set_app_menu(cx: &mut App) {
+    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+    cx.set_menus([Menu::new("aburio").items([MenuItem::action("aburioを終了", Quit)])]);
+}
 
 fn main() -> anyhow::Result<()> {
     let api = api::Api::new()?;
@@ -32,6 +41,9 @@ fn main() -> anyhow::Result<()> {
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
             input::bind_keys(cx);
+            if cfg!(target_os = "macos") {
+                set_app_menu(cx);
+            }
             if let Err(e) = cx.text_system().add_fonts(assets::fonts()) {
                 eprintln!("フォントを読み込めません: {e:#}");
             }
