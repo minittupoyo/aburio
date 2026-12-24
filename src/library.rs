@@ -5,6 +5,17 @@ use serde::{Deserialize, Serialize};
 use crate::model::{Artist, Track};
 
 const HISTORY_LIMIT: usize = 100;
+/// 履歴に記録するまでの再生秒数
+const LISTEN_SECS: f64 = 30.;
+
+/// 短い曲は半分で記録する。長さが0なら不明とみなす
+pub fn listen_threshold(duration: f64) -> f64 {
+    if duration > 0. {
+        LISTEN_SECS.min(duration / 2.)
+    } else {
+        LISTEN_SECS
+    }
+}
 
 #[derive(Serialize, Deserialize)]
 pub struct Playlist {
@@ -203,6 +214,13 @@ mod tests {
         assert!(playlist.move_track(2, 0));
         assert_eq!(ids(playlist), "abc");
         assert!(!playlist.move_track(0, 3));
+    }
+
+    #[test]
+    fn shortens_listen_threshold_for_short_tracks() {
+        assert_eq!(listen_threshold(200.), 30.);
+        assert_eq!(listen_threshold(40.), 20.);
+        assert_eq!(listen_threshold(0.), 30.);
     }
 
     #[test]

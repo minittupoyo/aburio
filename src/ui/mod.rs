@@ -28,7 +28,7 @@ use souvlaki::{MediaControlEvent, SeekDirection};
 use crate::{
     api::{Api, Collection, Explore, Home, SearchResults},
     input::{Submitted, TextInput},
-    library::Library,
+    library::{Library, listen_threshold},
     lyrics::{self, Lyrics},
     media::{self, Media},
     model::{CardKind, Shelf, Track},
@@ -126,6 +126,8 @@ pub struct Root {
     lyrics_frame: Option<Instant>,
     pub position: f64,
     pub duration: f64,
+    /// 現在の曲を実際に再生した秒数
+    listened: f64,
     /// ドラッグ中のシーク位置(0..1)
     pub seeking: Option<f32>,
     pub resolving: bool,
@@ -228,6 +230,7 @@ impl Root {
             lyrics_frame: None,
             position: 0.,
             duration: 0.,
+            listened: 0.,
             seeking: None,
             resolving: false,
             muted: false,
@@ -378,6 +381,7 @@ impl Root {
         };
         self.player.stop();
         self.position = 0.;
+        self.listened = 0.;
         self.duration = track.duration.map_or(0., f64::from);
         self.seeking = None;
         self.resolving = true;
@@ -400,15 +404,8 @@ impl Root {
                     this.audio = Some((id, data.clone()));
                     this.player.load(data)
                 });
-                match result {
-                    Ok(()) => {
-                        if let Some(track) = this.queue.current().cloned()
-                            && this.library.settings.history
-                        {
-                            this.library.record(&track);
-                        }
-                    }
-                    Err(e) => this.playback_failed(format!("{e:#}"), cx),
+                if let Err(e) = result {
+                    this.playback_failed(format!("{e:#}"), cx);
                 }
                 // 歌詞の照合には実際の長さを使う
                 if let Some(duration) = this.player.duration() {
@@ -740,15 +737,34 @@ impl Root {
             self.phase = (self.phase + 0.18) % std::f32::consts::TAU;
             cx.notify();
         }
-        if let Some(position) = self.player.position() {
-            self.position = position;
-        }
         if let Some(duration) = self.player.duration() {
             self.duration = duration;
+        }
+        if let Some(position) = self.player.position() {
+            self.count_listened(position - self.position);
+            self.position = position;
         }
         // 停止中もスクロールを始められるように再描画する
         if self.lyrics_distance().is_some() {
             cx.notify();
+        }
+    }
+
+    /// 十分に聞いた時点で履歴に記録する
+    fn count_listened(&mut self, delta: f64) {
+        // 大きな差はシークによるもの
+        if !(0. ..1.).contains(&delta) {
+            return;
+        }
+        let threshold = listen_threshold(self.duration);
+        let before = self.listened;
+        self.listened += delta;
+        if before < threshold
+            && self.listened >= threshold
+            && self.library.settings.history
+            && let Some(track) = self.queue.current().cloned()
+        {
+            self.library.record(&track);
         }
     }
 
