@@ -223,7 +223,14 @@ impl Root {
                 let header = div()
                     .flex()
                     .gap_6()
-                    .items_end()
+                    // アーティストは概要を展開しても画像が動かないように上で揃える
+                    .map(|el| {
+                        if c.kind == CardKind::Artist {
+                            el.items_start()
+                        } else {
+                            el.items_end()
+                        }
+                    })
                     .child(artwork(&c.thumb, 200., radius, t))
                     .child(
                         div()
