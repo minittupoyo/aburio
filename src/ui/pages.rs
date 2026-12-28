@@ -22,6 +22,16 @@ use crate::{
 
 pub(super) const CARD_SIZE: f32 = 160.;
 const CARD_GAP: f32 = 8.;
+const ROW_HEIGHT: f32 = 64.;
+const ROW_GAP: f32 = 2.;
+
+/// 上端が画面の`top`にある一覧で描画する行。前後に余分を持つ
+fn visible_rows(top: Pixels, height: Pixels, count: usize) -> Range<usize> {
+    const OVERSCAN: usize = 4;
+    let at = |y: Pixels| (f32::from(y).max(0.) / (ROW_HEIGHT + ROW_GAP)) as usize;
+    let start = at(-top).saturating_sub(OVERSCAN).min(count);
+    start..(at(height - top) + 1 + OVERSCAN).min(count)
+}
 /// 余白を含むカード1枚分の横幅
 const CARD_STEP: f32 = CARD_SIZE + 16. + CARD_GAP;
 
@@ -646,11 +656,46 @@ impl Root {
             self.page().route,
             Route::Collection(..) | Route::ArtistSongs(..) | Route::Playlist(_)
         );
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .children(tracks.iter().enumerate().map(|(i, track)| {
+        // 画面内の行だけを描画し、残りは余白にする
+        let count = tracks.len();
+        let scroll = self.page().scroll.handle.clone();
+        let top = self
+            .page()
+            .list_tops
+            .borrow_mut()
+            .entry(id)
+            .or_default()
+            .clone();
+        // 位置が分かるまでは先頭から描画する
+        let visible = visible_rows(
+            top.get().map_or(px(0.), |top| top + scroll.offset().y),
+            self.viewport.height,
+            count,
+        );
+        let spacer = |rows: usize| {
+            (rows > 0).then(|| {
+                div()
+                    .flex_none()
+                    .h(px(rows as f32 * (ROW_HEIGHT + ROW_GAP) - ROW_GAP))
+            })
+        };
+        let measure = canvas(
+            move |bounds, window, _| {
+                let measured = Some(bounds.top() - scroll.offset().y);
+                if top.replace(measured) != measured {
+                    window.request_animation_frame();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+        let rows = tracks[visible.clone()]
+            .iter()
+            .zip(visible.clone())
+            .map(|(track, i)| {
                 let all = shared.clone();
                 self.track_row((id, i), track, kind, cx)
                     .map(|el| match kind {
@@ -680,7 +725,16 @@ impl Root {
                             this.play_tracks(vec![all[i].clone()], 0, cx);
                         }
                     }))
-            }))
+            });
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .gap(px(ROW_GAP))
+            .child(measure)
+            .children(spacer(visible.start))
+            .children(rows)
+            .children(spacer(count - visible.end))
     }
 
     fn track_row(
@@ -739,7 +793,7 @@ impl Root {
             .flex_none()
             .items_center()
             .gap_4()
-            .h(px(64.))
+            .h(px(ROW_HEIGHT))
             .px_3()
             .bg(bg)
             .text_color(fg)
@@ -948,7 +1002,7 @@ impl Root {
         let title = shelf.title.clone();
         // 画面内のカードだけを描画し、残りは余白にする
         let count = shelf.cards.len();
-        let visible = visible_cards(-handle.offset().x, self.viewport_width, count);
+        let visible = visible_cards(-handle.offset().x, self.viewport.width, count);
         let spacer = |cards: usize| {
             (cards > 0).then(|| div().flex_none().w(px(cards as f32 * CARD_STEP - CARD_GAP)))
         };
@@ -1377,6 +1431,14 @@ impl Root {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn renders_only_rows_in_view() {
+        use super::*;
+        assert_eq!(visible_rows(px(0.), px(660.), 100), 0..15);
+        assert_eq!(visible_rows(px(-6600.), px(660.), 200), 96..115);
+        assert_eq!(visible_rows(px(-6600.), px(660.), 10), 10..10);
+    }
 
     #[test]
     fn renders_only_cards_in_view() {

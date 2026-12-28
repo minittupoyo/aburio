@@ -25,7 +25,7 @@ use std::{
 use futures::{StreamExt, channel::mpsc};
 use gpui::{
     App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Pixels,
-    ScrollHandle, Task, Window, div, point, prelude::*, px,
+    ScrollHandle, Size, Task, Window, div, point, prelude::*, px,
 };
 
 use souvlaki::{MediaControlEvent, SeekDirection};
@@ -97,6 +97,8 @@ pub struct Page {
     pub description_heights: Rc<[Cell<Pixels>; 2]>,
     /// 横スクロールする棚ごとの状態。キーは見出し
     pub shelf_scrolls: RefCell<HashMap<String, ShelfScroll>>,
+    /// 曲の一覧ごとの、スクロールしていないときの上端
+    pub list_tops: RefCell<HashMap<&'static str, Rc<Cell<Option<Pixels>>>>>,
 }
 
 #[derive(Default)]
@@ -162,8 +164,8 @@ pub struct Root {
     pub resolving: bool,
     pub muted: bool,
     pub phase: f32,
-    /// 棚で描画する範囲の計算に使う
-    viewport_width: Pixels,
+    /// 棚と曲の一覧で描画する範囲の計算に使う
+    viewport: Size<Pixels>,
     pub message: Option<String>,
     pub message_visible: bool,
     pub progress_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -270,7 +272,7 @@ impl Root {
             resolving: false,
             muted: false,
             phase: 0.,
-            viewport_width: window.viewport_size().width,
+            viewport: window.viewport_size(),
             message: None,
             message_visible: false,
             progress_bounds: Default::default(),
@@ -317,6 +319,7 @@ impl Root {
             expanded: false,
             description_heights: Default::default(),
             shelf_scrolls: Default::default(),
+            list_tops: Default::default(),
         });
         self.load_page(cx);
     }
@@ -959,7 +962,7 @@ impl Root {
 
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.viewport_width = window.viewport_size().width;
+        self.viewport = window.viewport_size();
         self.follow_lyrics(window);
         self.follow_shelves(window);
         if let Some(page) = self.pages.last() {
