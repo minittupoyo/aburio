@@ -1,6 +1,6 @@
 use std::{cell::Cell, rc::Rc, time::Instant};
 
-use gpui::{Pixels, ScrollEvent, ScrollHandle, Window, point, px};
+use gpui::{App, Pixels, ScrollEvent, ScrollHandle, Window, point, px};
 
 /// 縦スクロールのホイール操作を滑らかにする
 #[derive(Default)]
@@ -14,14 +14,21 @@ pub struct SmoothScroll {
 
 impl SmoothScroll {
     /// 対象の要素の`on_scroll`に渡す
-    pub fn listener(&self) -> impl Fn(&ScrollEvent, &mut Window, &mut gpui::App) + 'static {
+    pub fn listener(&self) -> impl Fn(&ScrollEvent, &mut Window, &mut App) + 'static {
         let wheel = self.wheel.clone();
         // タッチパッドなどの精密な入力はそのまま反映する
         move |event, _, _| wheel.set(!event.delta.precise())
     }
 
+    /// `distance`だけ滑らかに動かす
+    pub fn scroll_by(&self, distance: Pixels) {
+        let max = self.handle.max_offset().y.max(px(0.));
+        let target = self.target.get().unwrap_or(self.handle.offset().y) + distance;
+        self.target.set(Some(target.min(px(0.)).max(-max)));
+    }
+
     /// ホイールで動いた分を目標に積み、毎フレーム寄せる
-    pub fn update(&self, window: &mut Window) {
+    pub fn update(&self, window: &mut Window, cx: &App) {
         let offset = self.handle.offset();
         let shown = self.shown.get();
         let mut y = offset.y;
@@ -41,7 +48,7 @@ impl SmoothScroll {
                 .replace(Some(now))
                 .map_or(0.007, |last| (now - last).as_secs_f32().min(0.033));
             let distance = target - y;
-            if distance.abs() > px(0.5) {
+            if distance.abs() > px(0.5) && !cx.reduce_motion() {
                 y += distance * (1. - (-18. * elapsed).exp());
                 window.request_animation_frame();
             } else {

@@ -45,9 +45,19 @@ impl Playlist {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub enum Appearance {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub appearance: Appearance,
+    pub reduce_motion: bool,
     pub radio: bool,
     pub history: bool,
     pub artwork_color: bool,
@@ -65,6 +75,8 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            appearance: Appearance::System,
+            reduce_motion: false,
             radio: true,
             history: true,
             artwork_color: true,

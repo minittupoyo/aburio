@@ -3,9 +3,9 @@
 use std::{ops::Range, time::Instant};
 
 use gpui::{
-    AnimationExt, AnyElement, Context, Div, Focusable, FontWeight, HighlightStyle, InteractiveText,
-    MouseButton, Pixels, Role, SharedString, SpringAnimation, Stateful, StyledText, UnderlineStyle,
-    canvas, div, prelude::*, px, rgb,
+    AnimationExt, AnyElement, Context, Div, Focusable, HighlightStyle, InteractiveText,
+    MouseButton, Pixels, Role, SharedString, SpringAnimation, StyledText, UnderlineStyle, canvas,
+    div, prelude::*, px, rgb,
 };
 
 use super::{
@@ -18,7 +18,7 @@ use super::{
 use crate::{
     lyrics::{self, Lyrics},
     model::{Artist, Card, CardKind, Link, Shelf, Track, format_time},
-    theme,
+    theme::{self, Type, TypeScale},
 };
 
 pub(super) const CARD_SIZE: f32 = 160.;
@@ -78,6 +78,11 @@ pub(super) fn like_label(liked: bool) -> &'static str {
     }
 }
 
+/// 読み上げ用の曲の名前
+fn row_label(track: &Track) -> String {
+    format!("{} {}", track.title, track.artist_names())
+}
+
 /// 曲の一覧の種類
 #[derive(Clone, Copy)]
 pub(super) enum ListKind {
@@ -113,6 +118,12 @@ impl Root {
                     (name.to_string(), t.on_surface_variant)
                 };
                 let pill = t.secondary_container;
+                let label_color = if selected {
+                    t.secondary
+                } else {
+                    t.on_surface_variant
+                };
+                let hover = t.on_surface.opacity(0.08);
                 pressable(label, label, 16., 16., t)
                     .inner_ring()
                     .role(Role::Tab)
@@ -136,6 +147,8 @@ impl Root {
                             .justify_center()
                             .w(px(56.))
                             .h(px(32.))
+                            .rounded(px(16.))
+                            .group_hover(PRESSABLE_GROUP, move |s| s.bg(hover))
                             .child(
                                 div()
                                     .absolute()
@@ -146,15 +159,19 @@ impl Root {
                                         SharedString::from(format!("pill-{label}")),
                                         SpringAnimation::new(theme::spatial_fast())
                                             .to(if selected { 1. } else { 0. }),
-                                        |el, v: f32| el.w(px(56. * v.max(0.))).opacity(v.min(1.)),
+                                        |el, v: f32| el.w(px(56. * v.max(0.))),
                                     ),
                             )
                             .child(icon(&name, 24., color)),
                     )
                     .child(
                         div()
-                            .text_size(px(12.))
-                            .when(selected, |el| el.font_weight(FontWeight::BOLD))
+                            .type_style(if selected {
+                                Type::LabelMediumEmphasized
+                            } else {
+                                Type::LabelMedium
+                            })
+                            .text_color(label_color)
                             .child(label),
                     )
             }))
@@ -294,9 +311,7 @@ impl Root {
                             .gap_3()
                             .child(
                                 div()
-                                    .text_size(px(36.))
-                                    .line_height(px(44.))
-                                    .font_weight(FontWeight::EXTRA_BOLD)
+                                    .type_style(Type::DisplaySmall)
                                     .line_clamp(2)
                                     .child(c.title.clone()),
                             )
@@ -373,6 +388,8 @@ impl Root {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .track_focus(&self.page_focus)
+                    .on_any_mouse_down(keep_default_focus)
                     .track_scroll(&page.scroll.handle)
                     .on_scroll(page.scroll.listener())
                     // 横方向の操作で縦に動かないようにする
@@ -389,7 +406,7 @@ impl Root {
                     .child({
                         let loaded = !matches!(page.content, Content::Loading);
                         let id = page.id as usize * 2 + usize::from(loaded);
-                        enter(("page-enter", id), div().child(body))
+                        enter(("page-enter", id), self.motion, div().child(body))
                     }),
             )
     }
@@ -444,7 +461,7 @@ impl Root {
                     .px_5()
                     .rounded(px(28.))
                     .bg(t.surface_container_high)
-                    .text_size(px(16.))
+                    .type_style(Type::BodyLarge)
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _, window, cx| {
@@ -534,24 +551,26 @@ impl Root {
             .child(body)
             .when(long, |el| {
                 el.child(
-                    div().flex().child(
-                        div()
-                            .id("description-toggle")
-                            .cursor_pointer()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(t.primary)
-                            .hover(|s| s.underline())
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(page) = this.pages.last_mut() {
-                                    page.expanded = !page.expanded;
-                                    cx.notify();
-                                }
-                            }))
-                            .child(if expanded {
+                    // 文字の左端を本文に揃える
+                    div().flex().ml(px(-16.)).child(
+                        button(
+                            "description-toggle",
+                            None,
+                            if expanded {
                                 "閉じる"
                             } else {
                                 "もっと見る"
-                            }),
+                            },
+                            ButtonSize::Small,
+                            ButtonStyle::Text,
+                            t,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(page) = this.pages.last_mut() {
+                                page.expanded = !page.expanded;
+                                cx.notify();
+                            }
+                        })),
                     ),
                 )
             })
@@ -565,7 +584,7 @@ impl Root {
             .items_center()
             .gap_4()
             .pt(px(96.))
-            .child(icon("error", 48., t.tertiary))
+            .child(icon("error", 48., t.error))
             .child(headline("読み込めませんでした"))
             .child(
                 div()
@@ -749,9 +768,7 @@ impl Root {
                         }
                         _ => el,
                     })
-                    .rounded(px(4.))
-                    .when(i == 0, |el| el.rounded_t(px(20.)))
-                    .when(i + 1 == tracks.len(), |el| el.rounded_b(px(20.)))
+                    .edges(i == 0, i + 1 == tracks.len())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if all[i].unavailable {
                             this.notify_message(UNAVAILABLE, cx);
@@ -788,7 +805,7 @@ impl Root {
         track: &Track,
         kind: ListKind,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> Pressable {
         let t = &self.theme;
         let current = self.queue.current().is_some_and(|c| c.id == track.id);
         let liked = self.library.is_liked(&track.id);
@@ -796,7 +813,7 @@ impl Root {
             (
                 t.secondary_container,
                 t.on_secondary_container,
-                t.on_secondary_container.opacity(0.8),
+                t.on_secondary_container,
             )
         } else {
             (t.surface_container, t.on_surface, t.on_surface_variant)
@@ -806,6 +823,9 @@ impl Root {
         let (like_track, queue_track) = (track.clone(), track.clone());
         let add_track = track.clone();
         let index = id.1;
+        // 狭いときはメニューだけにする
+        let panel = if self.panel.is_some() { 348. } else { 0. };
+        let roomy = self.viewport.width > px(1200. + panel);
         let origin = match kind {
             ListKind::Plain => Origin::List,
             ListKind::Playlist(p) => Origin::Playlist(p, index),
@@ -831,8 +851,10 @@ impl Root {
                     .child(text)
             };
 
-        div()
-            .id(group.clone())
+        segment(group.clone(), t)
+            .operable(Role::Button, row_label(track), 16.)
+            .selected_shape(current)
+            .aria_selected(current)
             .group(group.clone())
             .flex()
             .flex_none()
@@ -857,7 +879,7 @@ impl Root {
                 })
             })
             .on_mouse_down(MouseButton::Right, self.context_menu(track, origin, cx))
-            .child(artwork(&track.thumb, 48., 12., t))
+            .child(artwork(&track.thumb, 48., 8., t))
             .child(
                 div()
                     .flex()
@@ -869,7 +891,7 @@ impl Root {
                             div()
                                 .id(("title", id.1))
                                 .truncate()
-                                .font_weight(FontWeight::BOLD)
+                                .type_style(Type::BodyLargeEmphasized)
                                 .tooltip(tip(track.title.clone(), t))
                                 .child(track.title.clone()),
                         ),
@@ -887,73 +909,75 @@ impl Root {
                     cx,
                 )))
             })
-            .child(
-                div()
-                    .flex()
-                    .invisible()
-                    .group_hover(group, |s| s.visible())
-                    .when(!track.unavailable, |el| {
-                        el.child(
+            .when(roomy, |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .invisible()
+                        .group_hover(group, |s| s.visible())
+                        .when(!track.unavailable, |el| {
+                            el.child(
+                                icon_button(
+                                    ("next", id.1),
+                                    "playlist_play",
+                                    "次に再生",
+                                    40.,
+                                    ButtonStyle::Standard,
+                                    t,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.enqueue(queue_track.clone(), cx);
+                                    },
+                                )),
+                            )
+                        })
+                        .child(
                             icon_button(
-                                ("next", id.1),
-                                "playlist_play",
-                                "次に再生",
+                                ("add", id.1),
+                                "playlist_add",
+                                "プレイリストに追加",
                                 40.,
                                 ButtonStyle::Standard,
                                 t,
                             )
                             .on_click(cx.listener(
-                                move |this, _, _, cx| {
+                                move |this, _, window, cx| {
                                     cx.stop_propagation();
-                                    this.enqueue(queue_track.clone(), cx);
+                                    let dialog = Dialog::Add(Box::new(add_track.clone()));
+                                    this.open_dialog(dialog, window, cx);
                                 },
                             )),
                         )
-                    })
-                    .child(
-                        icon_button(
-                            ("add", id.1),
-                            "playlist_add",
-                            "プレイリストに追加",
-                            40.,
-                            ButtonStyle::Standard,
-                            t,
-                        )
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                let dialog = Dialog::Add(Box::new(add_track.clone()));
-                                this.open_dialog(dialog, window, cx);
-                            },
-                        )),
-                    )
-                    .when(!matches!(kind, ListKind::Plain), |el| {
-                        el.child(
-                            icon_button(
-                                ("remove", id.1),
-                                "close",
-                                if matches!(kind, ListKind::History) {
-                                    "再生履歴から削除"
-                                } else {
-                                    "プレイリストから削除"
-                                },
-                                40.,
-                                ButtonStyle::Standard,
-                                t,
+                        .when(!matches!(kind, ListKind::Plain), |el| {
+                            el.child(
+                                icon_button(
+                                    ("remove", id.1),
+                                    "close",
+                                    if matches!(kind, ListKind::History) {
+                                        "再生履歴から削除"
+                                    } else {
+                                        "プレイリストから削除"
+                                    },
+                                    40.,
+                                    ButtonStyle::Standard,
+                                    t,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        if let ListKind::Playlist(playlist) = kind {
+                                            this.remove_from_playlist(playlist, index, cx);
+                                        } else if let Some(id) = &remove_id {
+                                            this.remove_from_history(id, cx);
+                                        }
+                                    },
+                                )),
                             )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    if let ListKind::Playlist(playlist) = kind {
-                                        this.remove_from_playlist(playlist, index, cx);
-                                    } else if let Some(id) = &remove_id {
-                                        this.remove_from_history(id, cx);
-                                    }
-                                },
-                            )),
-                        )
-                    }),
-            )
+                        }),
+                )
+            })
             .child(
                 icon_button(
                     ("like", id.1),
@@ -977,6 +1001,7 @@ impl Root {
                     .font_features(tabular_nums())
                     .child(track.duration.map(format_time).unwrap_or_default()),
             )
+            .child(self.menu_button(("more", id.1), track, origin, cx))
     }
 
     /// アーティストごとに押せる名前の並び。`suffix`は後ろに続ける。
@@ -1168,7 +1193,7 @@ impl Root {
                 div()
                     .id("card-title")
                     .truncate()
-                    .font_weight(FontWeight::BOLD)
+                    .type_style(Type::LabelLarge)
                     .tooltip(tip(card.title.clone(), t))
                     .child(card.title.clone()),
             ),
@@ -1180,7 +1205,7 @@ impl Root {
                 &card.subtitle,
                 cx,
             )
-            .text_size(px(12.))
+            .type_style(Type::BodySmall)
             .text_color(t.on_surface_variant),
         )
     }
@@ -1220,42 +1245,15 @@ impl Root {
         let tab = |id: &'static str, label: &'static str, value: Panel, cx: &mut Context<Self>| {
             let selected = panel == value;
             let first = value == Panel::Queue;
-            let ring = if selected { t.on_primary } else { t.secondary };
-            operable(div().id(id), Role::Tab, label)
+            connected_button(id, label, selected, first, !first, t)
+                .role(Role::Tab)
                 .aria_selected(selected)
-                .focus_visible(|s| s.border(px(3.)).border_color(ring))
-                .flex()
                 .flex_1()
-                .items_center()
-                .justify_center()
-                .h(px(40.))
-                .bg(if selected {
-                    t.primary
-                } else {
-                    t.surface_container_highest
-                })
-                .text_color(if selected {
-                    t.on_primary
-                } else {
-                    t.on_surface_variant
-                })
-                .font_weight(FontWeight::BOLD)
-                .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if this.visible_panel() != Some(value) {
                         this.toggle_panel(value, cx);
                     }
                 }))
-                .child(label)
-                .with_spring(
-                    SharedString::from(format!("{id}-shape")),
-                    SpringAnimation::new(theme::spatial_fast()).to(if selected { 1. } else { 0. }),
-                    move |el, v: f32| {
-                        el.rounded(px(8. + 12. * v.max(0.)))
-                            .when(first, |el| el.rounded_l(px(20.)))
-                            .when(!first, |el| el.rounded_r(px(20.)))
-                    },
-                )
         };
         let body = match panel {
             Panel::Queue => div()
@@ -1282,16 +1280,10 @@ impl Root {
                     .flex_col()
                     .gap_4()
                     .px_2()
+                    .child(div().type_style(Type::BodyLarge).child(text.clone()))
                     .child(
                         div()
-                            .text_size(px(18.))
-                            .line_height(px(32.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(text.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.))
+                            .type_style(Type::BodySmall)
                             .text_color(t.on_surface_variant)
                             .child(format!("歌詞: {}", source.name())),
                     )
@@ -1329,6 +1321,8 @@ impl Root {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .track_focus(&self.panel_focus)
+                    .on_any_mouse_down(keep_default_focus)
                     .track_scroll(&smooth.handle)
                     .on_scroll(smooth.listener());
                 match &self.lyrics {
@@ -1345,6 +1339,7 @@ impl Root {
                                 (Panel::Lyrics, Lyrics::Loading) => "lyrics-loading-enter",
                                 (Panel::Lyrics, _) => "lyrics-enter",
                             },
+                            Enter::Rise,
                             div().child(body),
                         ))
                         .into_any_element(),
@@ -1380,9 +1375,7 @@ impl Root {
                     .px_2()
                     .py_2()
                     .rounded(px(12.))
-                    .text_size(px(20.))
-                    .line_height(px(30.))
-                    .font_weight(FontWeight::BOLD)
+                    .type_style(Type::TitleLarge)
                     .when(active, |el| el.text_color(t.primary))
                     .cursor_pointer()
                     .hover(|s| s.bg(t.surface_container_high))
@@ -1393,12 +1386,12 @@ impl Root {
                     .child(text)
                     .with_spring(
                         ("lyric-fade", i),
-                        SpringAnimation::new(theme::spatial_default()).to(if active {
+                        SpringAnimation::new(theme::effects_default()).to(if active {
                             1.
                         } else {
                             0.
                         }),
-                        |el, v: f32| el.opacity((0.4 + 0.6 * v).clamp(0., 1.)),
+                        |el, v: f32| el.opacity((0.6 + 0.4 * v).clamp(0., 1.)),
                     )
                     .into_any_element()
             })
@@ -1409,7 +1402,7 @@ impl Root {
                 .pt_4()
                 // 最後の行も追従位置まで上げられる余白
                 .pb(px(320.))
-                .text_size(px(12.))
+                .type_style(Type::BodySmall)
                 .text_color(t.on_surface_variant)
                 .child("歌詞: LRCLIB")
                 .into_any_element(),
@@ -1426,21 +1419,27 @@ impl Root {
         let t = &self.theme;
         let current = i == self.queue.index;
         let group = SharedString::from(format!("queue-{i}"));
-        div()
-            .id(group.clone())
-            .group(group.clone())
+        let sub = if current {
+            t.on_secondary_container
+        } else {
+            t.on_surface_variant
+        };
+        segment(group, t)
+            .operable(Role::Button, row_label(track), 16.)
+            .edges(i == 0, i + 1 == self.queue.tracks.len())
+            .selected_shape(current)
+            .aria_selected(current)
             .flex()
             .flex_none()
             .items_center()
             .gap_3()
             .p_2()
-            .rounded(px(if current { 20. } else { 8. }))
             .when(current, |el| {
-                el.bg(t.tertiary_container)
-                    .text_color(t.on_tertiary_container)
+                el.bg(t.secondary_container)
+                    .text_color(t.on_secondary_container)
             })
             .cursor_pointer()
-            .hover(|s| s.opacity(0.85))
+            .when(!current, |el| el.hover(|s| s.bg(t.surface_container_high)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.queue.index = i;
                 this.start_current(cx);
@@ -1461,34 +1460,32 @@ impl Root {
                             div()
                                 .id("queue-title")
                                 .truncate()
-                                .font_weight(FontWeight::BOLD)
+                                .type_style(Type::LabelLarge)
                                 .tooltip(tip(track.title.clone(), t))
                                 .child(track.title.clone()),
                         ),
                     )
                     .child(
                         self.artist_links(format!("queue-artists-{i}"), &track.artists, "", cx)
-                            .text_size(px(12.))
-                            .opacity(0.75),
+                            .type_style(Type::BodySmall)
+                            .text_color(sub),
                     ),
             )
             .when(!current, |el| {
                 el.child(
-                    div().invisible().group_hover(group, |s| s.visible()).child(
-                        icon_button(
-                            ("remove", i),
-                            "close",
-                            "キューから削除",
-                            32.,
-                            ButtonStyle::Standard,
-                            t,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.queue.remove(i);
-                            cx.notify();
-                        })),
-                    ),
+                    icon_button(
+                        ("remove", i),
+                        "close",
+                        "キューから削除",
+                        32.,
+                        ButtonStyle::Standard,
+                        t,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.queue.remove(i);
+                        cx.notify();
+                    })),
                 )
             })
     }
@@ -1498,23 +1495,34 @@ impl Root {
         let visible = if self.message_visible { 1. } else { 0. };
         // 下部のプレイヤーがあれば避ける
         let bottom = if self.now_playing { 16. } else { 104. };
-        div()
-            .absolute()
-            .left(px(112.))
-            .max_w(px(560.))
+        let text = div()
             .px_4()
-            .py_3()
-            .rounded(px(12.))
+            .py(px(14.))
+            .rounded(px(4.))
             .bg(t.inverse_surface)
             .text_color(t.inverse_on_surface)
             .shadow_lg()
             .child(message)
             .with_spring(
-                "snackbar",
+                "snackbar-fade",
+                SpringAnimation::new(theme::effects_default())
+                    .to(visible)
+                    .from(0.),
+                |el, v: f32| el.opacity(v.clamp(0., 1.)),
+            );
+        div()
+            .id("snackbar")
+            .role(Role::Status)
+            .absolute()
+            .left(px(112.))
+            .max_w(px(560.))
+            .child(text)
+            .with_spring(
+                "snackbar-move",
                 SpringAnimation::new(theme::spatial_default())
                     .to(visible)
                     .from(0.),
-                move |el, v: f32| el.bottom(px(bottom + 24. * v)).opacity(v.clamp(0., 1.)),
+                move |el, v: f32| el.bottom(px(bottom + 24. * v)),
             )
     }
 }

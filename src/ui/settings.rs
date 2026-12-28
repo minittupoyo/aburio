@@ -1,17 +1,23 @@
 //! 設定画面
 
 use gpui::{
-    AnimationExt, AnyElement, Context, Div, FontWeight, Role, SharedString, SpringAnimation,
-    Stateful, Task, div, prelude::*, px,
+    AnimationExt, AnyElement, Context, Role, SharedString, SpringAnimation, Task, div, prelude::*,
+    px,
 };
 
 use super::{Root, components::*, playlist::Dialog};
 use crate::{
+    library::Appearance,
     listenbrainz,
-    theme::{self, DEFAULT_SEED, Theme},
+    theme::{self, DEFAULT_SEED, Theme, Type, TypeScale},
     tools,
 };
 
+const APPEARANCES: [(&str, &str, Appearance); 3] = [
+    ("theme-system", "システム", Appearance::System),
+    ("theme-light", "ライト", Appearance::Light),
+    ("theme-dark", "ダーク", Appearance::Dark),
+];
 const IMAGE_CACHE_CHOICES: [usize; 3] = [48, 96, 192];
 
 #[derive(Clone, Copy)]
@@ -23,6 +29,7 @@ enum Toggle {
     Reshuffle,
     HideVideos,
     Scrobble,
+    ReduceMotion,
 }
 
 impl Root {
@@ -36,6 +43,7 @@ impl Root {
             Toggle::Reshuffle => &mut settings.reshuffle_home,
             Toggle::HideVideos => &mut settings.hide_videos,
             Toggle::Scrobble => &mut settings.scrobble,
+            Toggle::ReduceMotion => &mut settings.reduce_motion,
         };
         *value = !*value;
         let on = *value;
@@ -51,7 +59,7 @@ impl Root {
             }
             Toggle::Color => {
                 self.color_task = Task::ready(());
-                self.theme = Theme::from_seed(DEFAULT_SEED);
+                self.set_seed(DEFAULT_SEED, cx);
             }
             Toggle::Lrclib => {
                 self.api.clear_lyrics();
@@ -63,6 +71,7 @@ impl Root {
                 self.radio_task = Task::ready(());
                 self.extend_queue(cx);
             }
+            Toggle::ReduceMotion => cx.set_reduce_motion(on),
             Toggle::History | Toggle::Reshuffle | Toggle::Scrobble => {}
         }
         cx.notify();
@@ -72,6 +81,12 @@ impl Root {
         self.library.settings.image_cache_mb = megabytes;
         self.library.save();
         cx.notify();
+    }
+
+    fn set_appearance(&mut self, appearance: Appearance, cx: &mut Context<Self>) {
+        self.library.settings.appearance = appearance;
+        self.library.save();
+        self.set_seed(self.seed, cx);
     }
 
     fn update_tools(&mut self, cx: &mut Context<Self>) {
@@ -90,32 +105,37 @@ impl Root {
         let t = &self.theme;
         let settings = &self.library.settings;
 
+        let appearances =
+            div()
+                .flex()
+                .gap(px(2.))
+                .children(APPEARANCES.map(|(id, label, value)| {
+                    let selected = settings.appearance == value;
+                    let (first, last) = (value == APPEARANCES[0].2, value == APPEARANCES[2].2);
+                    connected_button(id, label, selected, first, last, t)
+                        .role(Role::RadioButton)
+                        .aria_toggled(toggled(selected))
+                        .px_4()
+                        .on_click(cx.listener(move |this, _, _, cx| this.set_appearance(value, cx)))
+                }));
         let choices = div()
             .flex()
             .gap(px(2.))
             .children(IMAGE_CACHE_CHOICES.map(|mb| {
                 let selected = settings.image_cache_mb == mb;
-                pressable(("image-cache", mb), format!("{mb}MB"), 20., 8., t)
-                    .role(Role::RadioButton)
-                    .aria_toggled(toggled(selected))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .h(px(40.))
-                    .px_4()
-                    .cursor_pointer()
-                    .bg(if selected {
-                        t.primary
-                    } else {
-                        t.secondary_container
-                    })
-                    .text_color(if selected {
-                        t.on_primary
-                    } else {
-                        t.on_secondary_container
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_image_cache(mb, cx)))
-                    .child(format!("{mb}MB"))
+                let (first, last) = (mb == IMAGE_CACHE_CHOICES[0], mb == IMAGE_CACHE_CHOICES[2]);
+                connected_button(
+                    ("image-cache", mb),
+                    format!("{mb}MB"),
+                    selected,
+                    first,
+                    last,
+                    t,
+                )
+                .role(Role::RadioButton)
+                .aria_toggled(toggled(selected))
+                .px_4()
+                .on_click(cx.listener(move |this, _, _, cx| this.set_image_cache(mb, cx)))
             }));
         let action = |id: &'static str, icon: &str, label: &'static str| {
             button(id, icon, label, ButtonSize::Small, ButtonStyle::Tonal, t)
@@ -154,6 +174,8 @@ impl Root {
             (
                 "表示",
                 vec![
+                    setting_row("テーマ", "システムに合わせるか、明るさを固定します", t)
+                        .child(appearances),
                     self.switch_row(
                         Toggle::Color,
                         settings.artwork_color,
@@ -173,6 +195,13 @@ impl Root {
                         settings.reshuffle_home,
                         "ホームを毎回更新",
                         "オフの場合、30分間は同じ内容を表示します",
+                        cx,
+                    ),
+                    self.switch_row(
+                        Toggle::ReduceMotion,
+                        settings.reduce_motion,
+                        "動きを減らす",
+                        "画面の切り替えやスクロールのアニメーションを省きます",
                         cx,
                     ),
                 ],
@@ -245,17 +274,17 @@ impl Root {
                     .flex_col()
                     .gap_3()
                     .child(headline(title))
-                    .child(div().flex().flex_col().gap(px(2.)).children(
-                        rows.into_iter().enumerate().map(|(i, row)| {
-                            row.rounded(px(4.))
-                                .when(i == 0, |el| el.rounded_t(px(20.)))
-                                .when(i == last, |el| el.rounded_b(px(20.)))
-                        }),
-                    ))
+                    .child(
+                        div().flex().flex_col().gap(px(2.)).children(
+                            rows.into_iter()
+                                .enumerate()
+                                .map(|(i, row)| row.edges(i == 0, i == last)),
+                        ),
+                    )
             }))
             .child(
                 div()
-                    .text_size(px(12.))
+                    .type_style(Type::BodySmall)
                     .text_color(t.on_surface_variant)
                     .child(concat!("aburio ", env!("CARGO_PKG_VERSION"))),
             )
@@ -287,7 +316,7 @@ impl Root {
         title: &'static str,
         description: &'static str,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> Pressable {
         let t = &self.theme;
         let (track, border, thumb) = if on {
             (t.primary, t.primary, t.on_primary)
@@ -319,16 +348,10 @@ impl Root {
                         .left(px(6. - 4. * v + 20. * v))
                 },
             ));
-        operable(setting_row(title, description, t), Role::Switch, title)
+        setting_row(title, description, t)
+            .operable(Role::Switch, title, 16.)
             .aria_description(description)
             .aria_toggled(toggled(on))
-            // 枠の分だけ余白を減らし、中身を動かさない
-            .focus_visible(|s| {
-                s.border(px(3.))
-                    .border_color(t.secondary)
-                    .px(px(13.))
-                    .py(px(9.))
-            })
             .cursor_pointer()
             .hover(|s| s.bg(t.surface_container_high))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_setting(toggle, cx)))
@@ -336,13 +359,8 @@ impl Root {
     }
 }
 
-fn setting_row(
-    title: &'static str,
-    description: impl Into<SharedString>,
-    t: &Theme,
-) -> Stateful<Div> {
-    div()
-        .id(title)
+fn setting_row(title: &'static str, description: impl Into<SharedString>, t: &Theme) -> Pressable {
+    segment(title, t)
         .flex()
         .items_center()
         .gap_4()
@@ -356,10 +374,10 @@ fn setting_row(
                 .flex_col()
                 .flex_1()
                 .min_w_0()
-                .child(div().font_weight(FontWeight::BOLD).child(title))
+                .child(div().type_style(Type::BodyLargeEmphasized).child(title))
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .type_style(Type::BodySmall)
                         .text_color(t.on_surface_variant)
                         .child(description.into()),
                 ),

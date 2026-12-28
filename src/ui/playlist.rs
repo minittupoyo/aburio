@@ -1,8 +1,8 @@
 //! ローカルのプレイリスト
 
 use gpui::{
-    AnyElement, Context, Div, Focusable, FontWeight, Hsla, MouseButton, Role, SharedString,
-    Stateful, Window, div, prelude::*, px,
+    AnyElement, Context, Div, Focusable, Hsla, MouseButton, Role, SharedString, Window, div,
+    prelude::*, px,
 };
 
 use super::{
@@ -10,7 +10,13 @@ use super::{
     components::*,
     pages::{CARD_SIZE, ListKind},
 };
-use crate::{api, library::Playlist, listenbrainz, model::Track};
+use crate::{
+    api,
+    library::Playlist,
+    listenbrainz,
+    model::Track,
+    theme::{Type, TypeScale},
+};
 
 pub(super) enum Dialog {
     Create,
@@ -45,7 +51,7 @@ impl Render for DragPreview {
             .truncate()
             .px_4()
             .py_3()
-            .rounded(px(12.))
+            .rounded(px(16.))
             .bg(self.bg)
             .text_color(self.fg)
             .shadow_lg()
@@ -77,9 +83,9 @@ impl Root {
             input.set_placeholder(placeholder, cx);
             input.set_text(&text.unwrap_or_default(), window, cx)
         });
-        if matches!(dialog, Dialog::Delete(_) | Dialog::ClearHistory) {
-            window.focus(&self.dialog_focus, cx);
-        } else {
+        self.targets_scroll = Default::default();
+        self.enter_overlay(window, cx);
+        if !matches!(dialog, Dialog::Delete(_) | Dialog::ClearHistory) {
             window.focus(&self.name_input.focus_handle(cx), cx);
         }
         self.dialog = Some(dialog);
@@ -88,7 +94,7 @@ impl Root {
 
     pub(super) fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dialog = None;
-        window.focus(&self.focus, cx);
+        self.leave_overlay(window, cx);
         cx.notify();
     }
 
@@ -250,12 +256,12 @@ impl Root {
     /// 行をドラッグして並べ替えられるようにする
     pub(super) fn reorderable(
         &self,
-        row: Stateful<Div>,
+        row: Pressable,
         playlist: u64,
         index: usize,
         track: &Track,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> Pressable {
         let t = &self.theme;
         let (bg, fg, line) = (t.inverse_surface, t.inverse_on_surface, t.primary);
         let dragged = DraggedTrack {
@@ -378,14 +384,14 @@ impl Root {
                 div()
                     .id("card-title")
                     .truncate()
-                    .font_weight(FontWeight::BOLD)
+                    .type_style(Type::LabelLarge)
                     .tooltip(tip(playlist.name.clone(), t))
                     .child(playlist.name.clone()),
             ),
         )
         .child(
             div()
-                .text_size(px(12.))
+                .type_style(Type::BodySmall)
                 .text_color(t.on_surface_variant)
                 .child(format!("{}曲", playlist.tracks.len())),
         )
@@ -410,9 +416,7 @@ impl Root {
                     .gap_3()
                     .child(
                         div()
-                            .text_size(px(36.))
-                            .line_height(px(44.))
-                            .font_weight(FontWeight::EXTRA_BOLD)
+                            .type_style(Type::DisplaySmall)
                             .line_clamp(2)
                             .child(playlist.name.clone()),
                     )
@@ -535,7 +539,7 @@ impl Root {
             .px_5()
             .rounded(px(28.))
             .bg(t.surface_container_highest)
-            .text_size(px(16.))
+            .type_style(Type::BodyLarge)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
@@ -644,7 +648,7 @@ impl Root {
                     "delete",
                     "削除",
                     ButtonSize::Small,
-                    ButtonStyle::Filled,
+                    ButtonStyle::Danger,
                     t,
                 )
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -661,7 +665,7 @@ impl Root {
                     "delete",
                     "消去",
                     ButtonSize::Small,
-                    ButtonStyle::Filled,
+                    ButtonStyle::Danger,
                     t,
                 )
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -679,7 +683,7 @@ impl Root {
 
         let panel = div()
             .id("dialog-panel")
-            .track_focus(&self.dialog_focus)
+            .track_focus(&self.overlay_focus)
             .role(Role::Dialog)
             .aria_label(title.clone())
             .occlude()
@@ -711,10 +715,10 @@ impl Root {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(gpui::black().opacity(0.4))
+                .bg(gpui::black().opacity(0.32))
                 .occlude()
                 .on_click(cx.listener(|this, _, window, cx| this.close_dialog(window, cx)))
-                .child(panel)
+                .child(enter("dialog-enter", Enter::Rise, div().child(panel)))
                 .into_any_element(),
         )
     }
@@ -729,30 +733,39 @@ impl Root {
             .gap(px(2.))
             .max_h(px(280.))
             .overflow_y_scroll()
+            .track_focus(&self.targets_focus)
+            .on_any_mouse_down(keep_default_focus)
+            .track_scroll(&self.targets_scroll.handle)
+            .on_scroll(self.targets_scroll.listener())
             .children(self.library.playlists.iter().map(|playlist| {
                 let (id, track) = (playlist.id, track.clone());
-                div()
-                    .id(("playlist-target", id as usize))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap_3()
-                    .p_2()
-                    .rounded(px(12.))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(t.surface_container_highest))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.add_to_playlist(id, track.clone(), window, cx);
-                    }))
-                    .tooltip(tip(playlist.name.clone(), t))
-                    .child(artwork(&cover(playlist), 40., 8., t))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(playlist.name.clone()),
-                    )
+                pressable(
+                    ("playlist-target", id as usize),
+                    playlist.name.clone(),
+                    16.,
+                    8.,
+                    t,
+                )
+                .inner_ring()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_3()
+                .p_2()
+                .cursor_pointer()
+                .hover(|s| s.bg(t.surface_container_highest))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.add_to_playlist(id, track.clone(), window, cx);
+                }))
+                .tooltip(tip(playlist.name.clone(), t))
+                .child(artwork(&cover(playlist), 40., 8., t))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(playlist.name.clone()),
+                )
             }))
     }
 }

@@ -3,16 +3,16 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    AnimationExt, Bounds, Context, Div, Empty, FontWeight, MouseButton, MouseDownEvent,
-    MouseUpEvent, Pixels, Point, Role, SharedString, SpringAnimation, Stateful, canvas, div,
-    prelude::*, px,
+    AccessibleAction, AnimationExt, App, Bounds, Context, Div, Empty, FocusHandle, Hsla,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, Role, SharedString,
+    SpringAnimation, Stateful, Window, canvas, div, prelude::*, px,
 };
 
 use super::{Panel, Root, Route, components::*, menu::Origin, pages::like_label};
 use crate::{
     model::{CardKind, format_time},
     queue::Repeat,
-    theme,
+    theme::{self, Theme, Type, TypeScale},
 };
 
 struct SeekDrag;
@@ -21,6 +21,42 @@ struct VolumeDrag;
 fn ratio(position: Point<Pixels>, bounds: Bounds<Pixels>) -> f32 {
     let width = f32::from(bounds.size.width).max(1.);
     (f32::from(position.x - bounds.origin.x) / width).clamp(0., 1.)
+}
+
+/// 読み上げソフトからの増減操作
+fn adjustable(
+    el: Stateful<Div>,
+    cx: &Context<Root>,
+    adjust: fn(&mut Root, f64, &mut Context<Root>),
+) -> Stateful<Div> {
+    let act = |sign: f64| {
+        let root = cx.weak_entity();
+        move |_: Option<&_>, _: &mut Window, cx: &mut App| {
+            root.update(cx, |this, cx| adjust(this, sign, cx)).ok();
+        }
+    };
+    el.on_a11y_action(AccessibleAction::Increment, act(1.))
+        .on_a11y_action(AccessibleAction::Decrement, act(-1.))
+}
+
+/// 親と同じ大きさの領域を記録する
+pub(super) fn measure(store: Rc<Cell<Option<Bounds<Pixels>>>>) -> impl IntoElement {
+    canvas(
+        move |bounds, window, _| {
+            if store.replace(Some(bounds)) != Some(bounds) {
+                window.request_animation_frame();
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+fn focus_ring(focus: &FocusHandle, t: &Theme, window: &Window) -> Option<Hsla> {
+    (focus.is_focused(window) && window.last_input_was_keyboard()).then_some(t.secondary)
 }
 
 /// 描画しつつ当たり判定用の領域を記録する
@@ -36,7 +72,11 @@ fn track_canvas(
 }
 
 impl Root {
-    pub(super) fn render_player_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn render_player_bar(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let t = &self.theme;
         let track = self.queue.current();
         let liked = track.is_some_and(|t| self.library.is_liked(&t.id));
@@ -68,12 +108,13 @@ impl Root {
                     self.context_menu(track, Origin::List, cx),
                 )
                 .child(
-                    div()
-                        .id("bar-artwork")
+                    pressable("bar-artwork", "再生中画面を開く", 16., 16., t)
+                        .flex_none()
                         .cursor_pointer()
                         .tooltip(tip("再生中画面を開く", t))
                         .on_click(cx.listener(|this, _, _, cx| this.open_now_playing(cx)))
-                        .child(artwork(&track.thumb, 64., 16., t)),
+                        .child(artwork(&track.thumb, 64., 16., t))
+                        .child(measure(self.bar_artwork.clone())),
                 )
                 .child(
                     div()
@@ -85,8 +126,7 @@ impl Root {
                             div().flex().min_w_0().child(
                                 open_album("bar-title", cx)
                                     .truncate()
-                                    .text_size(px(16.))
-                                    .font_weight(FontWeight::BOLD)
+                                    .type_style(Type::TitleMedium)
                                     .when(album.is_some(), |el| el.hover(|s| s.underline()))
                                     .tooltip(tip(track.title.clone(), t))
                                     .child(track.title.clone()),
@@ -118,11 +158,11 @@ impl Root {
             .items_center()
             .gap_3()
             .w_full()
-            .text_size(px(12.))
+            .type_style(Type::BodySmall)
             .text_color(t.on_surface_variant)
             .font_features(tabular_nums())
             .child(format_time(self.shown_position()))
-            .child(self.seek_bar(cx).flex_1())
+            .child(self.seek_bar(window, cx).flex_1())
             .child(format_time(self.duration as u32));
 
         let extras = div()
@@ -132,7 +172,7 @@ impl Root {
             .gap_1()
             .w(px(300.))
             .child(self.mute_button(cx))
-            .child(self.volume_slider(cx).w(px(120.)))
+            .child(self.volume_slider(window, cx).w(px(120.)))
             .child(
                 toggle_button(
                     "toggle-queue",
@@ -164,10 +204,11 @@ impl Root {
             .h(px(112.))
             .m_2()
             .px_4()
-            .rounded(px(36.))
+            .rounded(px(32.))
             .bg(t.surface_container_high)
             .child(enter(
                 SharedString::from(track.map_or(String::new(), |t| t.id.clone())),
+                Enter::Rise,
                 info,
             ))
             .child(
@@ -297,7 +338,7 @@ impl Root {
             .map_or(self.position, |v| f64::from(v) * self.duration) as u32
     }
 
-    pub(super) fn seek_bar(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn seek_bar(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let t = &self.theme;
         let value = self.seeking.unwrap_or(if self.duration > 0. {
             (self.position / self.duration) as f32
@@ -306,7 +347,12 @@ impl Root {
         });
         let colors = (t.primary, t.secondary_container);
         let phase = self.phase;
-        let amplitude = if self.is_playing() { 3. } else { 0. };
+        let playing = if self.is_playing() { 1. } else { 0. };
+        let state = Handle {
+            dragging: self.seeking.is_some(),
+            ring: focus_ring(&self.seek_focus, t, window),
+        };
+        let duration = self.duration;
         let bounds = self.progress_bounds.clone();
         let finish_seek = cx.listener(|this: &mut Self, _: &MouseUpEvent, _, cx| {
             if let Some(v) = this.seeking.take() {
@@ -316,28 +362,41 @@ impl Root {
         });
         let finish_seek = Rc::new(finish_seek);
         let finish_out = finish_seek.clone();
-        div()
-            .id("seek")
-            .h(px(24.))
-            .cursor_pointer()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, e: &MouseDownEvent, _, cx| {
-                    this.seeking = Some(ratio(e.position, this.progress_bounds.get()));
-                    cx.notify();
-                }),
-            )
-            .on_drag(SeekDrag, |_, _, _, cx| cx.new(|_| Empty))
-            .on_drag_move::<SeekDrag>(cx.listener(|this, e, _, cx| {
-                let e: &gpui::DragMoveEvent<SeekDrag> = e;
-                this.seeking = Some(ratio(e.event.position, e.bounds));
+        let seek = operable(div().id("seek"), Role::Slider, "再生位置");
+        adjustable(seek, cx, |this, sign, cx| {
+            this.seek_to((this.position + 5. * sign).max(0.), cx)
+        })
+        .track_focus(&self.seek_focus)
+        .aria_min_numeric_value(0.)
+        .aria_max_numeric_value(duration)
+        .aria_numeric_value(f64::from(self.shown_position()))
+        .aria_value(format_time(self.shown_position()))
+        .h(px(24.))
+        .cursor_pointer()
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                this.seeking = Some(ratio(e.position, this.progress_bounds.get()));
                 cx.notify();
-            }))
-            .on_mouse_up(MouseButton::Left, move |e, w, cx| finish_seek(e, w, cx))
-            .on_mouse_up_out(MouseButton::Left, move |e, w, cx| finish_out(e, w, cx))
-            .child(track_canvas(bounds, move |b, window, cx| {
-                paint_wavy_progress(b, value, amplitude, phase, colors, window, cx)
-            }))
+            }),
+        )
+        .on_drag(SeekDrag, |_, _, _, cx| cx.new(|_| Empty))
+        .on_drag_move::<SeekDrag>(cx.listener(|this, e, _, cx| {
+            let e: &gpui::DragMoveEvent<SeekDrag> = e;
+            this.seeking = Some(ratio(e.event.position, e.bounds));
+            cx.notify();
+        }))
+        .on_mouse_up(MouseButton::Left, move |e, w, cx| finish_seek(e, w, cx))
+        .on_mouse_up_out(MouseButton::Left, move |e, w, cx| finish_out(e, w, cx))
+        .child(div().size_full().with_spring(
+            "wave",
+            SpringAnimation::new(theme::spatial_default()).to(playing),
+            move |el, v: f32| {
+                el.child(track_canvas(bounds, move |b, window, _| {
+                    paint_wavy_progress(b, value, 3. * v, phase, colors, state, window)
+                }))
+            },
+        ))
     }
 
     pub(super) fn mute_button(&self, cx: &mut Context<Self>) -> Pressable {
@@ -357,38 +416,65 @@ impl Root {
         .on_click(cx.listener(|this, _, _, cx| this.toggle_mute(cx)))
     }
 
-    pub(super) fn volume_slider(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn volume_slider(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let t = &self.theme;
         let volume = if self.muted { 0. } else { self.library.volume };
         let volume_bounds = self.volume_bounds.clone();
-        let colors = (t.primary, t.secondary_container);
-        div()
-            .id("volume")
-            .h(px(28.))
-            .cursor_pointer()
-            .tooltip(tip(format!("音量: {:.0}%", volume * 100.), t))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, e: &MouseDownEvent, _, cx| {
-                    let v = ratio(e.position, this.volume_bounds.get());
-                    this.set_volume(v, cx);
-                }),
-            )
-            .on_drag(VolumeDrag, |_, _, _, cx| cx.new(|_| Empty))
-            .on_drag_move::<VolumeDrag>(cx.listener(|this, e, _, cx| {
-                let e: &gpui::DragMoveEvent<VolumeDrag> = e;
-                this.set_volume(ratio(e.event.position, e.bounds), cx);
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _, _, _| this.library.save()),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|this, _, _, _| this.library.save()),
-            )
-            .child(track_canvas(volume_bounds, move |b, window, cx| {
-                paint_slider(b, volume, colors, window, cx)
-            }))
+        let colors = (t.primary, t.secondary_container, t.on_secondary_container);
+        let state = Handle {
+            dragging: false,
+            ring: focus_ring(&self.volume_focus, t, window),
+        };
+        let slider = operable(div().id("volume"), Role::Slider, "音量");
+        adjustable(slider, cx, |this, sign, cx| {
+            this.set_volume(this.library.volume + 0.05 * sign as f32, cx);
+            this.library.save();
+        })
+        .track_focus(&self.volume_focus)
+        .aria_min_numeric_value(0.)
+        .aria_max_numeric_value(100.)
+        .aria_numeric_value(f64::from((volume * 100.).round()))
+        .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+            if e.keystroke.modifiers.modified() {
+                return;
+            }
+            let volume = this.library.volume;
+            let volume = match e.keystroke.key.as_str() {
+                "right" | "up" => volume + 0.05,
+                "left" | "down" => volume - 0.05,
+                "home" => 0.,
+                "end" => 1.,
+                _ => return,
+            };
+            this.set_volume(volume, cx);
+            this.library.save();
+            cx.stop_propagation();
+        }))
+        .h(px(48.))
+        .cursor_pointer()
+        .tooltip(tip(format!("音量: {:.0}%", volume * 100.), t))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                let v = ratio(e.position, this.volume_bounds.get());
+                this.set_volume(v, cx);
+            }),
+        )
+        .on_drag(VolumeDrag, |_, _, _, cx| cx.new(|_| Empty))
+        .on_drag_move::<VolumeDrag>(cx.listener(|this, e, _, cx| {
+            let e: &gpui::DragMoveEvent<VolumeDrag> = e;
+            this.set_volume(ratio(e.event.position, e.bounds), cx);
+        }))
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|this, _, _, _| this.library.save()),
+        )
+        .on_mouse_up_out(
+            MouseButton::Left,
+            cx.listener(|this, _, _, _| this.library.save()),
+        )
+        .child(track_canvas(volume_bounds, move |b, window, _| {
+            paint_slider(b, volume, colors, state, window)
+        }))
     }
 }

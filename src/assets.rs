@@ -41,6 +41,7 @@ icons!(
     "lyrics",
     "playlist_add",
     "playlist_play",
+    "more_vert",
     "add",
     "delete",
     "edit",
@@ -57,6 +58,7 @@ icons!(
 pub fn fonts() -> Vec<Cow<'static, [u8]>> {
     vec![
         Cow::Borrowed(include_bytes!("../assets/fonts/AburioSans-Regular.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/AburioSans-Medium.ttf")),
         Cow::Borrowed(include_bytes!("../assets/fonts/AburioSans-Bold.ttf")),
     ]
 }

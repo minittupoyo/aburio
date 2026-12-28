@@ -502,7 +502,7 @@ impl Element for TextElement {
         let cursor = input.cursor_offset();
         let style = window.text_style();
         let (text, color) = if input.content.is_empty() {
-            (input.placeholder.clone(), style.color.opacity(0.55))
+            (input.placeholder.clone(), style.color.opacity(0.75))
         } else {
             (input.content.clone(), style.color)
         };

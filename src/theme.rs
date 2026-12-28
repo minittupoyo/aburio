@@ -1,4 +1,4 @@
-use gpui::{Hsla, SpringConfig, rgb};
+use gpui::{FontWeight, Hsla, SpringConfig, Styled, px, rgb};
 use material_colors::{
     color::Rgb,
     dynamic_color::{SpecVersion, Variant},
@@ -9,15 +9,13 @@ use material_colors::{
 
 pub const DEFAULT_SEED: u32 = 0xff4e45;
 
+#[derive(Clone, Copy)]
 pub struct Theme {
     pub primary: Hsla,
     pub on_primary: Hsla,
     pub secondary: Hsla,
     pub secondary_container: Hsla,
     pub on_secondary_container: Hsla,
-    pub tertiary: Hsla,
-    pub tertiary_container: Hsla,
-    pub on_tertiary_container: Hsla,
     pub surface: Hsla,
     pub surface_container_low: Hsla,
     pub surface_container: Hsla,
@@ -27,6 +25,8 @@ pub struct Theme {
     pub on_surface_variant: Hsla,
     pub inverse_surface: Hsla,
     pub inverse_on_surface: Hsla,
+    pub error: Hsla,
+    pub on_error: Hsla,
 }
 
 fn hsla(c: Rgb) -> Hsla {
@@ -34,23 +34,20 @@ fn hsla(c: Rgb) -> Hsla {
 }
 
 impl Theme {
-    pub fn from_seed(seed: u32) -> Self {
+    pub fn from_seed(seed: u32, dark: bool) -> Self {
         let [_, r, g, b] = seed.to_be_bytes();
-        let s = ThemeBuilder::with_source(Rgb::new(r, g, b))
+        let schemes = ThemeBuilder::with_source(Rgb::new(r, g, b))
             .variant(Variant::Expressive)
             .spec_version(SpecVersion::Spec2025)
             .build()
-            .schemes
-            .dark;
+            .schemes;
+        let s = if dark { schemes.dark } else { schemes.light };
         Self {
             primary: hsla(s.primary),
             on_primary: hsla(s.on_primary),
             secondary: hsla(s.secondary),
             secondary_container: hsla(s.secondary_container),
             on_secondary_container: hsla(s.on_secondary_container),
-            tertiary: hsla(s.tertiary),
-            tertiary_container: hsla(s.tertiary_container),
-            on_tertiary_container: hsla(s.on_tertiary_container),
             surface: hsla(s.surface),
             surface_container_low: hsla(s.surface_container_low),
             surface_container: hsla(s.surface_container),
@@ -60,6 +57,8 @@ impl Theme {
             on_surface_variant: hsla(s.on_surface_variant),
             inverse_surface: hsla(s.inverse_surface),
             inverse_on_surface: hsla(s.inverse_on_surface),
+            error: hsla(s.error),
+            on_error: hsla(s.on_error),
         }
     }
 }
@@ -86,10 +85,59 @@ pub fn spatial_default() -> SpringConfig {
 }
 
 pub fn spatial_fast() -> SpringConfig {
-    spring(500.0, 0.8)
+    spring(800.0, 0.6)
+}
+
+/// 色と不透明度は弾ませない
+pub fn effects_default() -> SpringConfig {
+    spring(1600.0, 1.0)
 }
 
 /// 押下の変形は弾ませない
 pub fn press() -> SpringConfig {
     spring(600.0, 1.0)
 }
+
+/// M3の型スケール。見出しなどは強調スタイルの太さにする
+#[derive(Clone, Copy)]
+pub enum Type {
+    DisplaySmall,
+    HeadlineMedium,
+    HeadlineSmall,
+    TitleLarge,
+    TitleMedium,
+    BodyLarge,
+    BodyLargeEmphasized,
+    BodyMedium,
+    BodySmall,
+    LabelLarge,
+    LabelMedium,
+    LabelMediumEmphasized,
+}
+
+pub trait TypeScale: Styled {
+    fn type_style(self, style: Type) -> Self {
+        const REGULAR: FontWeight = FontWeight::NORMAL;
+        const MEDIUM: FontWeight = FontWeight::MEDIUM;
+        const BOLD: FontWeight = FontWeight::BOLD;
+        let (size, line, weight) = match style {
+            Type::DisplaySmall => (36., 44., MEDIUM),
+            Type::HeadlineMedium => (28., 36., MEDIUM),
+            Type::HeadlineSmall => (24., 32., MEDIUM),
+            Type::TitleLarge => (22., 28., MEDIUM),
+            Type::TitleMedium => (16., 24., BOLD),
+            Type::BodyLarge => (16., 24., REGULAR),
+            Type::BodyLargeEmphasized => (16., 24., MEDIUM),
+            Type::BodyMedium => (14., 20., REGULAR),
+            Type::BodySmall => (12., 16., REGULAR),
+            Type::LabelLarge => (14., 20., BOLD),
+            Type::LabelMedium => (12., 16., MEDIUM),
+            Type::LabelMediumEmphasized => (12., 16., BOLD),
+        };
+        self.text_size(px(size))
+            .line_height(px(line))
+            .font_weight(weight)
+    }
+}
+
+impl<T: Styled> TypeScale for T {}

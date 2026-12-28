@@ -13,6 +13,9 @@ mod titlebar;
 
 pub use titlebar::CUSTOM_TITLEBAR;
 
+use components::{Enter, FocusReveal};
+use scroll::SmoothScroll;
+
 use std::{
     cell::Cell,
     cell::RefCell,
@@ -25,7 +28,7 @@ use std::{
 use futures::{StreamExt, channel::mpsc};
 use gpui::{
     App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Pixels,
-    ScrollHandle, SharedString, Size, Task, Window, div, point, prelude::*, px,
+    ScrollHandle, SharedString, Size, Task, Window, WindowAppearance, div, point, prelude::*, px,
 };
 
 use souvlaki::{MediaControlEvent, SeekDirection};
@@ -33,7 +36,7 @@ use souvlaki::{MediaControlEvent, SeekDirection};
 use crate::{
     api::{Api, Collection, Explore, Home, SearchResults},
     input::{Submitted, TextInput},
-    library::{Library, listen_threshold},
+    library::{Appearance, Library, listen_threshold},
     listenbrainz,
     lyrics::{self, Lyrics},
     media::{self, Media},
@@ -42,7 +45,7 @@ use crate::{
     player::{self, Player},
     queue::Queue,
     quick,
-    theme::{self, DEFAULT_SEED, Theme},
+    theme::{self, DEFAULT_SEED, Theme, Type, TypeScale},
     tools,
 };
 
@@ -90,7 +93,7 @@ pub struct Page {
     id: u64,
     pub route: Route,
     pub content: Content,
-    pub scroll: scroll::SmoothScroll,
+    pub scroll: SmoothScroll,
     /// 概要を全文表示しているか
     pub expanded: bool,
     /// 開閉の動きに使う概要の高さ。閉じた状態と全文の順
@@ -125,7 +128,22 @@ pub struct Root {
     api: Api,
     pub theme: Theme,
     pub focus: FocusHandle,
-    dialog_focus: FocusHandle,
+    /// 開いているダイアログかメニュー
+    overlay_focus: FocusHandle,
+    /// ダイアログかメニューを閉じたあとに戻す先
+    return_focus: Option<FocusHandle>,
+    page_focus: FocusHandle,
+    panel_focus: FocusHandle,
+    targets_focus: FocusHandle,
+    seek_focus: FocusHandle,
+    volume_focus: FocusHandle,
+    targets_scroll: SmoothScroll,
+    seed: u32,
+    system_dark: bool,
+    motion: Enter,
+    /// 下部のプレイヤーと再生中画面のジャケットの位置
+    bar_artwork: Rc<Cell<Option<Bounds<Pixels>>>>,
+    now_artwork: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub input: Entity<TextInput>,
     /// プレイリスト名の入力欄
     name_input: Entity<TextInput>,
@@ -149,8 +167,8 @@ pub struct Root {
     now_tab: Panel,
     pub lyrics: Lyrics,
     lyrics_id: String,
-    pub lyrics_scroll: scroll::SmoothScroll,
-    pub queue_scroll: scroll::SmoothScroll,
+    pub lyrics_scroll: SmoothScroll,
+    pub queue_scroll: SmoothScroll,
     /// 手動でスクロールした時刻。しばらく自動追従を止める
     pub lyrics_hold: Option<Instant>,
     lyrics_frame: Option<Instant>,
@@ -185,6 +203,21 @@ pub struct Root {
 impl Focusable for Root {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
+    }
+}
+
+fn is_dark_window(window: &Window) -> bool {
+    matches!(
+        window.appearance(),
+        WindowAppearance::Dark | WindowAppearance::VibrantDark
+    )
+}
+
+fn is_dark(appearance: Appearance, system: bool) -> bool {
+    match appearance {
+        Appearance::System => system,
+        Appearance::Light => false,
+        Appearance::Dark => true,
     }
 }
 
@@ -236,7 +269,14 @@ impl Root {
         // フォーカス中の部品が消えてもキー操作を受け取る
         cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx))
             .detach();
+        let system_dark = is_dark_window(window);
+        cx.observe_window_appearance(window, |this, window, cx| {
+            this.system_dark = is_dark_window(window);
+            this.set_seed(this.seed, cx);
+        })
+        .detach();
         let library = Library::load();
+        cx.set_reduce_motion(library.settings.reduce_motion);
         let mut player = Player::new();
         player.set_volume(library.volume);
         // 初回再生を待たせないように先に導入しておく
@@ -248,9 +288,24 @@ impl Root {
         .detach();
         let mut this = Self {
             api,
-            theme: Theme::from_seed(DEFAULT_SEED),
+            theme: Theme::from_seed(
+                DEFAULT_SEED,
+                is_dark(library.settings.appearance, system_dark),
+            ),
             focus: focus.clone(),
-            dialog_focus: cx.focus_handle(),
+            overlay_focus: cx.focus_handle(),
+            return_focus: None,
+            page_focus: cx.focus_handle(),
+            panel_focus: cx.focus_handle(),
+            targets_focus: cx.focus_handle(),
+            seek_focus: cx.focus_handle().tab_index(0).tab_stop(true),
+            volume_focus: cx.focus_handle().tab_index(0).tab_stop(true),
+            targets_scroll: Default::default(),
+            seed: DEFAULT_SEED,
+            system_dark,
+            motion: Enter::Fade,
+            bar_artwork: Default::default(),
+            now_artwork: Default::default(),
             input,
             name_input,
             dialog: None,
@@ -299,6 +354,14 @@ impl Root {
         this
     }
 
+    /// 配色を作り直す
+    fn set_seed(&mut self, seed: u32, cx: &mut Context<Self>) {
+        self.seed = seed;
+        let dark = is_dark(self.library.settings.appearance, self.system_dark);
+        self.theme = Theme::from_seed(seed, dark);
+        cx.notify();
+    }
+
     pub fn page(&self) -> &Page {
         self.pages.last().expect("常に1ページ以上ある")
     }
@@ -307,6 +370,7 @@ impl Root {
     pub fn show_root(&mut self, route: Route, cx: &mut Context<Self>) {
         self.pages.clear();
         self.navigate(route, cx);
+        self.motion = Enter::Fade;
     }
 
     pub fn navigate(&mut self, route: Route, cx: &mut Context<Self>) {
@@ -320,6 +384,7 @@ impl Root {
         if self.pages.len() >= MAX_PAGES {
             self.pages.remove(1);
         }
+        self.motion = Enter::Forward;
         self.next_page_id += 1;
         self.pages.push(Page {
             id: self.next_page_id,
@@ -339,6 +404,7 @@ impl Root {
             self.close_now_playing(cx);
         } else if self.pages.len() > 1 {
             self.pages.pop();
+            self.motion = Enter::Backward;
             cx.notify();
         }
     }
@@ -417,6 +483,9 @@ impl Root {
     }
 
     fn set_content(&mut self, id: u64, content: Content, cx: &mut Context<Self>) {
+        if self.page().id == id {
+            self.motion = Enter::Fade;
+        }
         if let Some(page) = self.pages.iter_mut().find(|p| p.id == id) {
             page.content = content;
             cx.notify();
@@ -584,8 +653,7 @@ impl Root {
             .await;
             if let Ok(Some(seed)) = seed {
                 let _ = this.update(cx, |this, cx| {
-                    this.theme = Theme::from_seed(seed);
-                    cx.notify();
+                    this.set_seed(seed, cx);
                 });
             }
         });
@@ -675,7 +743,7 @@ impl Root {
     }
 
     /// ディスプレイのリフレッシュレートに合わせて毎フレーム寄せる
-    fn follow_lyrics(&mut self, window: &mut Window) {
+    fn follow_lyrics(&mut self, window: &mut Window, cx: &App) {
         let Some(distance) = self.lyrics_distance() else {
             self.lyrics_frame = None;
             return;
@@ -686,14 +754,18 @@ impl Root {
             .replace(now)
             .map_or(0.007, |last| (now - last).as_secs_f32().min(0.033));
         let offset = self.lyrics_scroll.handle.offset();
-        let step = distance * (1. - (-6. * elapsed).exp());
+        let step = if cx.reduce_motion() {
+            distance
+        } else {
+            distance * (1. - (-6. * elapsed).exp())
+        };
         self.lyrics_scroll
             .handle
             .set_offset(point(offset.x, offset.y + step));
         window.request_animation_frame();
     }
 
-    fn follow_shelves(&mut self, window: &mut Window) {
+    fn follow_shelves(&mut self, window: &mut Window, cx: &App) {
         let Some(page) = self.pages.last() else {
             return;
         };
@@ -709,7 +781,7 @@ impl Root {
                 .map_or(0.007, |last| (now - last).as_secs_f32().min(0.033));
             let offset = shelf.handle.offset();
             let distance = target - offset.x;
-            let x = if distance.abs() > px(0.5) {
+            let x = if distance.abs() > px(0.5) && !cx.reduce_motion() {
                 window.request_animation_frame();
                 offset.x + distance * (1. - (-12. * elapsed).exp())
             } else {
@@ -847,7 +919,9 @@ impl Root {
         self.prefetch_upcoming(cx);
         if self.player.playing {
             self.failures = 0;
-            self.phase = (self.phase + 0.18) % std::f32::consts::TAU;
+            if !cx.reduce_motion() {
+                self.phase = (self.phase + 0.18) % std::f32::consts::TAU;
+            }
             cx.notify();
         }
         if let Some(duration) = self.player.duration() {
@@ -926,8 +1000,63 @@ impl Root {
         .detach();
     }
 
-    /// ダイアログ表示中は、その中だけで移動する
+    /// ダイアログかメニューを開くときに呼ぶ
+    fn enter_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.return_focus = window.focused(cx);
+        window.focus(&self.overlay_focus, cx);
+    }
+
+    fn leave_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = self.return_focus.take();
+        window.focus(focus.as_ref().unwrap_or(&self.focus), cx);
+    }
+
+    /// Tabで選んだ部品が見えるまでスクロールする
+    fn reveal_focus(&mut self, window: &Window, cx: &mut Context<Self>) {
+        const MARGIN: Pixels = px(16.);
+        let Some(target) = cx.default_global::<FocusReveal>().bounds.take() else {
+            return;
+        };
+        let distance = |start: Pixels, end: Pixels, from: Pixels, to: Pixels| {
+            if start < from + MARGIN {
+                from + MARGIN - start
+            } else if end > to - MARGIN {
+                to - MARGIN - end
+            } else {
+                px(0.)
+            }
+        };
+        let page = self.page();
+        let scroll = if self.targets_focus.contains_focused(window, cx) {
+            &self.targets_scroll
+        } else if self.panel_focus.contains_focused(window, cx) {
+            &self.queue_scroll
+        } else if self.page_focus.contains_focused(window, cx) {
+            for shelf in page.shelf_scrolls.borrow_mut().values_mut() {
+                let view = shelf.handle.bounds();
+                if view.top() <= target.top() && target.bottom() <= view.bottom() {
+                    let dx = distance(target.left(), target.right(), view.left(), view.right());
+                    let max = shelf.handle.max_offset().x.max(px(0.));
+                    let x = shelf.handle.offset().x + dx;
+                    shelf.target = Some(x.min(px(0.)).max(-max));
+                }
+            }
+            &page.scroll
+        } else {
+            return;
+        };
+        let view = scroll.handle.bounds();
+        scroll.scroll_by(distance(
+            target.top(),
+            target.bottom(),
+            view.top(),
+            view.bottom(),
+        ));
+    }
+
+    /// ダイアログかメニューの表示中は、その中だけで移動する
     fn move_focus(&self, backward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        cx.default_global::<FocusReveal>().wanted = true;
         let mut first = None;
         loop {
             if backward {
@@ -936,12 +1065,13 @@ impl Root {
                 window.focus_next(cx);
             }
             let focused = window.focused(cx);
-            if self.dialog.is_none() || self.dialog_focus.contains_focused(window, cx) {
+            let overlay = self.dialog.is_some() || self.menu.is_some();
+            if !overlay || self.overlay_focus.contains_focused(window, cx) {
                 return;
             }
             // 一周しても見つからない
             if focused.is_none() || focused == first {
-                window.focus(&self.dialog_focus, cx);
+                window.focus(&self.overlay_focus, cx);
                 return;
             }
             first = first.or(focused);
@@ -951,8 +1081,10 @@ impl Root {
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
         let ctrl = event.keystroke.modifiers.control || event.keystroke.modifiers.platform;
-        if key == "tab" && self.menu.is_none() {
-            self.move_focus(event.keystroke.modifiers.shift, window, cx);
+        let in_menu = self.menu.is_some();
+        if key == "tab" || (in_menu && matches!(key, "up" | "down")) {
+            let backward = event.keystroke.modifiers.shift || key == "up";
+            self.move_focus(backward, window, cx);
             cx.stop_propagation();
             return;
         }
@@ -962,9 +1094,9 @@ impl Root {
             }
             return;
         }
-        if self.menu.is_some() {
+        if in_menu {
             if key == "escape" {
-                self.close_menu(cx);
+                self.close_menu(window, cx);
             }
             return;
         }
@@ -1002,13 +1134,15 @@ impl Root {
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.viewport = window.viewport_size();
-        self.follow_lyrics(window);
-        self.follow_shelves(window);
+        self.reveal_focus(window, cx);
+        self.follow_lyrics(window, cx);
+        self.follow_shelves(window, cx);
         if let Some(page) = self.pages.last() {
-            page.scroll.update(window);
+            page.scroll.update(window, cx);
         }
-        self.lyrics_scroll.update(window);
-        self.queue_scroll.update(window);
+        self.lyrics_scroll.update(window, cx);
+        self.queue_scroll.update(window, cx);
+        self.targets_scroll.update(window, cx);
         let budget = self.library.settings.image_cache_mb * 1024 * 1024;
         self.images
             .update(cx, |images, cx| images.trim(budget, window, cx));
@@ -1020,7 +1154,7 @@ impl Render for Root {
             .flex_col()
             .bg(t.surface_container_low)
             .text_color(t.on_surface)
-            .text_size(px(14.))
+            .type_style(Type::BodyMedium)
             .font(components::ui_font())
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
@@ -1037,7 +1171,9 @@ impl Render for Root {
                 }
             }))
             // 再生中画面は専用の操作部を持つ
-            .when(!self.now_playing, |el| el.child(self.render_player_bar(cx)))
+            .when(!self.now_playing, |el| {
+                el.child(self.render_player_bar(window, cx))
+            })
             .when_some(self.render_menu(cx), |el, menu| el.child(menu))
             .when_some(self.render_dialog(cx), |el, dialog| el.child(dialog))
             .when_some(self.message.clone(), |el, message| {

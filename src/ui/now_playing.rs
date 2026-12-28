@@ -1,12 +1,18 @@
 //! 再生中の曲を大きく表示する画面
 
-use gpui::{Context, Div, FontWeight, MouseButton, Window, div, prelude::*, px};
+use gpui::{AnimationExt, Context, Div, MouseButton, SpringAnimation, Window, div, prelude::*, px};
 
-use super::{CUSTOM_TITLEBAR, Root, Route, components::*, menu::Origin, pages::like_label};
-use crate::model::{CardKind, format_time};
+use super::{
+    CUSTOM_TITLEBAR, Root, Route, components::*, menu::Origin, pages::like_label,
+    player_bar::measure,
+};
+use crate::{
+    model::{CardKind, format_time},
+    theme::{self, Type, TypeScale},
+};
 
 /// 画面の高さのうちジャケット以外が使う分。曲の情報、操作、余白
-const RESERVED_HEIGHT: f32 = 350.;
+const RESERVED_HEIGHT: f32 = 366.;
 /// 操作ボタンが収まる幅
 const MIN_WIDTH: f32 = 400.;
 /// ジャケットの大きさの刻み。ウィンドウの変形中に画像を取り直し続けないようにする
@@ -27,7 +33,7 @@ impl Root {
         cx.notify();
     }
 
-    fn now_playing_controls(&self, cx: &mut Context<Self>) -> Div {
+    fn now_playing_controls(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let t = &self.theme;
         div()
             .flex()
@@ -37,12 +43,12 @@ impl Root {
                 div()
                     .flex()
                     .flex_col()
-                    .child(self.seek_bar(cx).w_full())
+                    .child(self.seek_bar(window, cx).w_full())
                     .child(
                         div()
                             .flex()
                             .justify_between()
-                            .text_size(px(12.))
+                            .type_style(Type::BodySmall)
                             .text_color(t.on_surface_variant)
                             .font_features(tabular_nums())
                             .child(format_time(self.shown_position()))
@@ -56,7 +62,7 @@ impl Root {
                     .items_center()
                     .gap_2()
                     .child(self.mute_button(cx))
-                    .child(self.volume_slider(cx).flex_1()),
+                    .child(self.volume_slider(window, cx).flex_1()),
             )
     }
 
@@ -96,21 +102,42 @@ impl Root {
                         .child(album.name.clone()),
                 )
             });
-            div()
+            let (from, to) = (self.bar_artwork.clone(), self.now_artwork.clone());
+            let thumb = track.thumb.clone();
+            let theme = *t;
+            // 下部のプレイヤーのジャケットが広がる
+            let hero = div()
+                .relative()
+                .size(px(size))
+                .child(measure(to.clone()))
+                .child(
+                    div().absolute().with_spring(
+                        "now-artwork",
+                        SpringAnimation::new(theme::spatial_default())
+                            .to(1.)
+                            .from(0.),
+                        move |el, v: f32| {
+                            let Some((from, to)) = from.get().zip(to.get()) else {
+                                return el.opacity(0.);
+                            };
+                            let start = f32::from(from.size.width);
+                            let rest = 1. - v;
+                            el.left((from.left() - to.left()) * rest)
+                                .top((from.top() - to.top()) * rest)
+                                .child(scaled_artwork(
+                                    &thumb,
+                                    size,
+                                    start + (size - start) * v,
+                                    16. + 12. * v,
+                                    &theme,
+                                ))
+                        },
+                    ),
+                );
+            let details = div()
                 .flex()
                 .flex_col()
                 .gap_4()
-                .w(px(size.max(MIN_WIDTH)))
-                .on_mouse_down(
-                    MouseButton::Right,
-                    self.context_menu(track, Origin::List, cx),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .justify_center()
-                        .child(artwork(&track.thumb, size, 28., t)),
-                )
                 .child(
                     div()
                         .flex()
@@ -127,15 +154,14 @@ impl Root {
                                         div()
                                             .id("now-title")
                                             .truncate()
-                                            .text_size(px(28.))
-                                            .font_weight(FontWeight::BOLD)
+                                            .type_style(Type::HeadlineMedium)
                                             .tooltip(tip(track.title.clone(), t))
                                             .child(track.title.clone()),
                                     ),
                                 )
                                 .child(
                                     self.artist_links("now-artists", &track.artists, "", cx)
-                                        .text_size(px(16.)),
+                                        .type_style(Type::BodyLarge),
                                 )
                                 .children(album.map(|el| el.text_color(t.on_surface_variant))),
                         )
@@ -156,7 +182,19 @@ impl Root {
                             )),
                         ),
                 )
-                .child(self.now_playing_controls(cx))
+                .child(self.now_playing_controls(window, cx));
+            div()
+                .flex()
+                // ジャケットを手前に描くため、後ろに置いて逆順に並べる
+                .flex_col_reverse()
+                .gap_4()
+                .w(px(size.max(MIN_WIDTH)))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    self.context_menu(track, Origin::List, cx),
+                )
+                .child(enter("now-enter", Enter::Rise, details))
+                .child(div().flex().justify_center().child(hero))
         });
 
         // プレイヤーのリンクとIDが重ならないようにする
@@ -175,7 +213,7 @@ impl Root {
                     .items_center()
                     .justify_center()
                     .overflow_hidden()
-                    .children(info.map(|el| enter("now-enter", el)))
+                    .children(info)
                     .child(
                         div().absolute().top_4().left_4().child(
                             icon_button(

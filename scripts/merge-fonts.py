@@ -126,7 +126,7 @@ def merge(latin_path, japanese_path, style, tmp):
 def main():
     latin_dir, japanese_dir = map(Path, sys.argv[1:3])
     with tempfile.TemporaryDirectory() as tmp:
-        for style in ("Regular", "Bold"):
+        for style in ("Regular", "Medium", "Bold"):
             merge(
                 latin_dir / f"GoogleSansFlex-{style}.ttf",
                 japanese_dir / f"NotoSansJP-{style}.otf",

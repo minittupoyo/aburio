@@ -1,12 +1,15 @@
 //! 曲の右クリックメニュー
 
 use gpui::{
-    AnyElement, Context, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Window,
-    anchored, div, prelude::*, px,
+    AnyElement, ClickEvent, Context, MouseButton, MouseDownEvent, Pixels, Point, Role,
+    SharedString, Window, anchored, div, prelude::*, px,
 };
 
 use super::{Root, Route, components::*, playlist::Dialog};
-use crate::model::{CardKind, Track};
+use crate::{
+    model::{CardKind, Track},
+    theme::{Type, TypeScale},
+};
 
 /// 曲がどこに表示されているか
 #[derive(Clone, Copy)]
@@ -44,19 +47,65 @@ impl Root {
         cx: &mut Context<Self>,
     ) -> impl Fn(&MouseDownEvent, &mut Window, &mut gpui::App) + 'static {
         let track = track.clone();
-        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
             cx.stop_propagation();
-            this.menu = Some(ContextMenu {
-                track: track.clone(),
-                origin,
-                position: event.position,
-            });
-            cx.notify();
+            keep_default_focus(event, window, cx);
+            this.open_menu(track.clone(), origin, event.position, window, cx);
         })
     }
 
-    pub(super) fn close_menu(&mut self, cx: &mut Context<Self>) {
+    /// 曲の行にある、メニューを開くボタン
+    pub(super) fn menu_button(
+        &self,
+        id: impl Into<gpui::ElementId>,
+        track: &Track,
+        origin: Origin,
+        cx: &mut Context<Self>,
+    ) -> Pressable {
+        let track = track.clone();
+        icon_button(
+            id,
+            "more_vert",
+            "その他の操作",
+            40.,
+            ButtonStyle::Standard,
+            &self.theme,
+        )
+        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+            cx.stop_propagation();
+            this.open_menu(track.clone(), origin, event.position(), window, cx);
+            if matches!(event, ClickEvent::Keyboard(_)) {
+                // 表示されてから先頭の項目を選ぶ
+                cx.on_next_frame(window, |_, window, cx| {
+                    cx.on_next_frame(window, |this, window, cx| {
+                        this.move_focus(false, window, cx)
+                    });
+                    cx.notify();
+                });
+            }
+        }))
+    }
+
+    fn open_menu(
+        &mut self,
+        track: Track,
+        origin: Origin,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.enter_overlay(window, cx);
+        self.menu = Some(ContextMenu {
+            track,
+            origin,
+            position,
+        });
+        cx.notify();
+    }
+
+    pub(super) fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
+        self.leave_overlay(window, cx);
         cx.notify();
     }
 
@@ -133,6 +182,7 @@ impl Root {
         let Some(ContextMenu { track, .. }) = self.menu.take() else {
             return;
         };
+        self.leave_overlay(window, cx);
         match action {
             Action::PlayNext => self.enqueue(track, cx),
             Action::Enqueue => self.append_to_queue(track, cx),
@@ -173,27 +223,33 @@ impl Root {
         let items = self.menu_items(menu).into_iter().enumerate();
         let panel = div()
             .id("context-menu")
+            .track_focus(&self.overlay_focus)
+            .role(Role::Menu)
             .occlude()
             .flex()
             .flex_col()
             .w(px(260.))
             .p_1()
             .rounded(px(16.))
-            .bg(t.surface_container_high)
+            .bg(t.surface_container_low)
             .shadow_lg()
             // 背後の閉じる操作に伝えない
-            .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
+            .on_any_mouse_down(|_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+            })
             .children(items.map(|(i, (name, label, action))| {
-                div()
-                    .id(("menu-item", i))
+                pressable(("menu-item", i), label.clone(), 12., 12., t)
+                    .inner_ring()
+                    .role(Role::MenuItem)
                     .flex()
                     .items_center()
                     .gap_3()
                     .h(px(44.))
                     .px_3()
-                    .rounded(px(12.))
+                    .type_style(Type::LabelLarge)
                     .cursor_pointer()
-                    .hover(|s| s.bg(t.surface_container_highest))
+                    .hover(|s| s.bg(t.on_surface.opacity(0.08)))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.run_menu_action(action.clone(), window, cx);
                     }))
@@ -201,8 +257,8 @@ impl Root {
                     .child(div().flex_1().min_w_0().truncate().child(label))
             }));
         let close =
-            |this: &mut Self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>| {
-                this.close_menu(cx);
+            |this: &mut Self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>| {
+                this.close_menu(window, cx);
             };
         Some(
             div()
@@ -217,7 +273,7 @@ impl Root {
                     anchored()
                         .position(menu.position)
                         .snap_to_window_with_margin(px(8.))
-                        .child(enter("context-menu-enter", div().child(panel))),
+                        .child(enter("context-menu-enter", Enter::Rise, div().child(panel))),
                 )
                 .into_any_element(),
         )
