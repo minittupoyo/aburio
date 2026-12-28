@@ -25,7 +25,7 @@ use std::{
 use futures::{StreamExt, channel::mpsc};
 use gpui::{
     App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Pixels,
-    ScrollHandle, Size, Task, Window, div, point, prelude::*, px,
+    ScrollHandle, SharedString, Size, Task, Window, div, point, prelude::*, px,
 };
 
 use souvlaki::{MediaControlEvent, SeekDirection};
@@ -166,6 +166,8 @@ pub struct Root {
     pub phase: f32,
     /// 棚と曲の一覧で描画する範囲の計算に使う
     viewport: Size<Pixels>,
+    /// 下線を引くアーティスト名。並びのキーと何番目か
+    hovered_artist: Option<(SharedString, usize)>,
     pub message: Option<String>,
     pub message_visible: bool,
     pub progress_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -273,6 +275,7 @@ impl Root {
             muted: false,
             phase: 0.,
             viewport: window.viewport_size(),
+            hovered_artist: None,
             message: None,
             message_visible: false,
             progress_bounds: Default::default(),

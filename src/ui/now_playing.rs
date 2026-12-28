@@ -133,7 +133,10 @@ impl Root {
                                             .child(track.title.clone()),
                                     ),
                                 )
-                                .child(self.artist_links(&track.artists, "", cx).text_size(px(16.)))
+                                .child(
+                                    self.artist_links("now-artists", &track.artists, "", cx)
+                                        .text_size(px(16.)),
+                                )
                                 .children(album.map(|el| el.text_color(t.on_surface_variant))),
                         )
                         .child(

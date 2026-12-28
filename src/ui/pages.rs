@@ -3,8 +3,9 @@
 use std::{ops::Range, time::Instant};
 
 use gpui::{
-    AnimationExt, AnyElement, Context, Div, Focusable, FontWeight, MouseButton, Pixels,
-    SharedString, SpringAnimation, Stateful, canvas, div, prelude::*, px, rgb,
+    AnimationExt, AnyElement, Context, Div, Focusable, FontWeight, HighlightStyle, InteractiveText,
+    MouseButton, Pixels, SharedString, SpringAnimation, Stateful, StyledText, UnderlineStyle,
+    canvas, div, prelude::*, px, rgb,
 };
 
 use super::{
@@ -34,6 +35,27 @@ fn visible_rows(top: Pixels, height: Pixels, count: usize) -> Range<usize> {
 }
 /// 余白を含むカード1枚分の横幅
 const CARD_STEP: f32 = CARD_SIZE + 16. + CARD_GAP;
+
+/// 名前を1つの文字列にまとめ、それぞれの範囲と返す
+fn join_artists(artists: &[Link], suffix: &str) -> (String, Vec<Range<usize>>) {
+    let mut text = String::new();
+    let mut ranges = Vec::new();
+    for artist in artists {
+        if !text.is_empty() {
+            text.push('、');
+        }
+        let start = text.len();
+        text.push_str(&artist.name);
+        ranges.push(start..text.len());
+    }
+    if !suffix.is_empty() {
+        if !text.is_empty() {
+            text.push_str(" • ");
+        }
+        text.push_str(suffix);
+    }
+    (text, ranges)
+}
 
 /// `scrolled`だけ横に送った幅`width`の棚で描画するカード。前後に1枚ずつ余分を持つ
 fn visible_cards(scrolled: Pixels, width: Pixels, count: usize) -> Range<usize> {
@@ -270,7 +292,7 @@ impl Root {
                                     .child(c.title.clone()),
                             )
                             .child(
-                                self.artist_links(&c.artists, &c.subtitle, cx)
+                                self.artist_links("header-artists", &c.artists, &c.subtitle, cx)
                                     .text_color(t.on_surface_variant),
                             )
                             .when(!c.description.is_empty(), |el| {
@@ -829,7 +851,10 @@ impl Root {
                                 .child(track.title.clone()),
                         ),
                     )
-                    .child(self.artist_links(&track.artists, "", cx).text_color(sub)),
+                    .child(
+                        self.artist_links(format!("{group}-artists"), &track.artists, "", cx)
+                            .text_color(sub),
+                    ),
             )
             .when_some(album, |el, album| {
                 el.child(div().flex().w(px(180.)).min_w_0().child(link(
@@ -931,44 +956,72 @@ impl Root {
             )
     }
 
-    /// アーティストごとに押せる名前の並び。`suffix`は後ろに続ける
+    /// アーティストごとに押せる名前の並び。`suffix`は後ろに続ける。
+    /// `key`は画面内で一意にする
     pub(super) fn artist_links(
         &self,
+        key: impl Into<SharedString>,
         artists: &[Link],
         suffix: &str,
         cx: &mut Context<Self>,
     ) -> Div {
-        let mut row = div().flex().min_w_0().overflow_hidden();
-        for (i, artist) in artists.iter().enumerate() {
-            if i > 0 {
-                row = row.child(div().flex_none().child("、"));
-            }
-            let route = artist
-                .id
-                .clone()
-                .map(|id| Route::Collection(CardKind::Artist, id));
-            row = row.child(
-                div()
-                    .id(("artist", i))
-                    .truncate()
-                    .tooltip(tip(artist.name.clone(), &self.theme))
-                    .when_some(route, |el, route| {
-                        el.cursor_pointer()
-                            .hover(|s| s.underline())
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                // 行やカードの操作に伝えない
-                                cx.stop_propagation();
-                                this.navigate(route.clone(), cx);
-                            }))
-                    })
-                    .child(artist.name.clone()),
-            );
-        }
-        if suffix.is_empty() {
-            return row;
-        }
-        let separator = if artists.is_empty() { "" } else { " • " };
-        row.child(div().truncate().child(format!("{separator}{suffix}")))
+        let key: SharedString = key.into();
+        let (text, names) = join_artists(artists, suffix);
+        let (ranges, routes): (Vec<_>, Vec<_>) = names
+            .into_iter()
+            .zip(artists)
+            .filter_map(|(range, artist)| {
+                let id = artist.id.clone()?;
+                Some((range, Route::Collection(CardKind::Artist, id)))
+            })
+            .unzip();
+        let underline = self
+            .hovered_artist
+            .as_ref()
+            .filter(|(hovered, _)| *hovered == key)
+            .and_then(|(_, i)| ranges.get(*i))
+            .map(|range| {
+                let style = HighlightStyle {
+                    underline: Some(UnderlineStyle {
+                        thickness: px(1.),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                };
+                (range.clone(), style)
+            });
+        let tooltip = tip(text.clone(), &self.theme);
+        let root = cx.entity();
+        let (clicked, hovered) = (root.clone(), root.clone());
+        let (hover_ranges, hover_key) = (ranges.clone(), key.clone());
+        let links = InteractiveText::new("names", StyledText::new(text).with_highlights(underline))
+            .on_click(ranges, move |i, _, cx| {
+                // 行やカードの操作に伝えない
+                cx.stop_propagation();
+                clicked.update(cx, |this, cx| this.navigate(routes[i].clone(), cx));
+            })
+            .on_hover(move |at, _, _, cx| {
+                let found = at.and_then(|at| hover_ranges.iter().position(|r| r.contains(&at)));
+                let next = found.map(|i| (hover_key.clone(), i));
+                hovered.update(cx, |this, _| this.hovered_artist = next);
+            })
+            .tooltip(move |_, window, cx| Some(tooltip(window, cx)));
+        div().flex().min_w_0().child(
+            div()
+                .id(key)
+                .min_w_0()
+                .truncate()
+                // 要素の外に出たら下線を消す
+                .on_hover(move |inside, _, cx| {
+                    if !inside {
+                        root.update(cx, |this, cx| {
+                            this.hovered_artist = None;
+                            cx.notify();
+                        });
+                    }
+                })
+                .child(links),
+        )
     }
 
     fn shelves(&self, shelves: &[Shelf], cx: &mut Context<Self>) -> Vec<Div> {
@@ -1091,9 +1144,14 @@ impl Root {
                 ),
             )
             .child(
-                self.artist_links(&card.artists, &card.subtitle, cx)
-                    .text_size(px(12.))
-                    .text_color(t.on_surface_variant),
+                self.artist_links(
+                    format!("card-artists-{}", card.id),
+                    &card.artists,
+                    &card.subtitle,
+                    cx,
+                )
+                .text_size(px(12.))
+                .text_color(t.on_surface_variant),
             )
     }
 
@@ -1377,7 +1435,7 @@ impl Root {
                         ),
                     )
                     .child(
-                        self.artist_links(&track.artists, "", cx)
+                        self.artist_links(format!("queue-artists-{i}"), &track.artists, "", cx)
                             .text_size(px(12.))
                             .opacity(0.75),
                     ),
@@ -1438,6 +1496,21 @@ mod tests {
         assert_eq!(visible_rows(px(0.), px(660.), 100), 0..15);
         assert_eq!(visible_rows(px(-6600.), px(660.), 200), 96..115);
         assert_eq!(visible_rows(px(-6600.), px(660.), 10), 10..10);
+    }
+
+    #[test]
+    fn joins_artist_names() {
+        use super::*;
+        let artists = ["あ", "b"].map(|name| Link {
+            id: None,
+            name: name.into(),
+        });
+        let (text, ranges) = join_artists(&artists, "2020");
+        assert_eq!(text, "あ、b • 2020");
+        assert_eq!(
+            ranges.iter().map(|r| &text[r.clone()]).collect::<Vec<_>>(),
+            ["あ", "b"]
+        );
     }
 
     #[test]

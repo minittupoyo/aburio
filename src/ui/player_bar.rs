@@ -93,7 +93,7 @@ impl Root {
                             ),
                         )
                         .child(
-                            self.artist_links(&track.artists, "", cx)
+                            self.artist_links("player-artists", &track.artists, "", cx)
                                 .text_color(t.on_surface_variant),
                         ),
                 )
