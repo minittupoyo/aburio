@@ -16,6 +16,9 @@ pub struct Track {
     pub thumb: String,
     #[serde(default)]
     pub video: bool,
+    /// Premium限定などで再生できない
+    #[serde(default)]
+    pub unavailable: bool,
 }
 
 impl Track {
@@ -23,6 +26,14 @@ impl Track {
         let names: Vec<_> = self.artists.iter().map(|a| a.name.as_str()).collect();
         names.join("、")
     }
+}
+
+/// 再生できる曲と、その中で`index`の曲以降にあたる位置
+pub fn playable_from(mut tracks: Vec<Track>, index: usize) -> (Vec<Track>, usize) {
+    let index = tracks.iter().take(index).filter(|t| !t.unavailable).count();
+    tracks.retain(|t| !t.unavailable);
+    let index = if index < tracks.len() { index } else { 0 };
+    (tracks, index)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -94,6 +105,23 @@ pub fn format_time(secs: u32) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn skips_unavailable_tracks() {
+        use super::{Track, playable_from};
+        let tracks = || {
+            [("a", true), ("b", false), ("c", true), ("d", false)]
+                .map(|(id, unavailable)| Track {
+                    id: id.into(),
+                    unavailable,
+                    ..Default::default()
+                })
+                .to_vec()
+        };
+        let (list, index) = playable_from(tracks(), 3);
+        assert_eq!((list.len(), index), (2, 1));
+        assert_eq!(playable_from(tracks(), 0).1, 0);
+    }
+
     use super::*;
 
     #[test]

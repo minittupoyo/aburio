@@ -8,7 +8,7 @@ use gpui::{
 };
 
 use super::{
-    Content, Panel, Root, Route,
+    Content, Panel, Root, Route, UNAVAILABLE,
     components::*,
     menu::Origin,
     playlist::Dialog,
@@ -663,7 +663,9 @@ impl Root {
                     .when(i == 0, |el| el.rounded_t(px(20.)))
                     .when(i + 1 == tracks.len(), |el| el.rounded_b(px(20.)))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if in_order {
+                        if all[i].unavailable {
+                            this.notify_message(UNAVAILABLE, cx);
+                        } else if in_order {
                             let (tracks, index) = match &this.page().content {
                                 Content::Collection(c) => {
                                     let list = c.playable();
@@ -741,7 +743,13 @@ impl Root {
             .px_3()
             .bg(bg)
             .text_color(fg)
-            .cursor_pointer()
+            .map(|el| {
+                if track.unavailable {
+                    el.opacity(0.4)
+                } else {
+                    el.cursor_pointer()
+                }
+            })
             .hover(move |s| {
                 s.bg(if current {
                     bg
@@ -782,20 +790,24 @@ impl Root {
                     .flex()
                     .invisible()
                     .group_hover(group, |s| s.visible())
-                    .child(
-                        icon_button(
-                            ("next", id.1),
-                            "playlist_play",
-                            "次に再生",
-                            40.,
-                            ButtonStyle::Standard,
-                            t,
+                    .when(!track.unavailable, |el| {
+                        el.child(
+                            icon_button(
+                                ("next", id.1),
+                                "playlist_play",
+                                "次に再生",
+                                40.,
+                                ButtonStyle::Standard,
+                                t,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.enqueue(queue_track.clone(), cx);
+                                },
+                            )),
                         )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.enqueue(queue_track.clone(), cx);
-                        })),
-                    )
+                    })
                     .child(
                         icon_button(
                             ("add", id.1),

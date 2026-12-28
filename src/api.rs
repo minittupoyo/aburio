@@ -141,6 +141,7 @@ fn track(t: TrackItem) -> Track {
         }),
         duration: t.duration,
         video: t.track_type.is_video(),
+        unavailable: t.unavailable,
     }
 }
 

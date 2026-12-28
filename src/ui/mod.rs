@@ -37,7 +37,7 @@ use crate::{
     listenbrainz,
     lyrics::{self, Lyrics},
     media::{self, Media},
-    model::{CardKind, Shelf, Track},
+    model::{CardKind, Shelf, Track, playable_from},
     net,
     player::{self, Player},
     queue::Queue,
@@ -83,6 +83,8 @@ fn collection_content(mut c: Collection, hide_videos: bool) -> Content {
     }
     Content::Collection(Box::new(c))
 }
+
+const UNAVAILABLE: &str = "この曲は再生できません(Premium限定など)";
 
 pub struct Page {
     id: u64,
@@ -422,6 +424,11 @@ impl Root {
     }
 
     pub fn play_tracks(&mut self, tracks: Vec<Track>, index: usize, cx: &mut Context<Self>) {
+        let (tracks, index) = playable_from(tracks, index);
+        if tracks.is_empty() {
+            self.notify_message(UNAVAILABLE, cx);
+            return;
+        }
         self.failures = 0;
         self.queue.replace(tracks, index);
         self.radio_task = Task::ready(());
@@ -430,7 +437,9 @@ impl Root {
 
     /// 再生中でなければそのまま再生する
     pub fn enqueue(&mut self, track: Track, cx: &mut Context<Self>) {
-        if self.queue.tracks.is_empty() {
+        if track.unavailable {
+            self.notify_message(UNAVAILABLE, cx);
+        } else if self.queue.tracks.is_empty() {
             self.play_tracks(vec![track], 0, cx);
         } else {
             self.queue.play_next(track);
@@ -439,7 +448,9 @@ impl Root {
     }
 
     pub fn append_to_queue(&mut self, track: Track, cx: &mut Context<Self>) {
-        if self.queue.tracks.is_empty() {
+        if track.unavailable {
+            self.notify_message(UNAVAILABLE, cx);
+        } else if self.queue.tracks.is_empty() {
             self.play_tracks(vec![track], 0, cx);
         } else if self.queue.tracks.iter().any(|t| t.id == track.id) {
             self.notify_message("キューに追加済みです", cx);
