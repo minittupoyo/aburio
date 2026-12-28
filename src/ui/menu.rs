@@ -20,9 +20,10 @@ pub(super) enum Origin {
     Queue(usize),
 }
 
+#[derive(Clone)]
 pub(super) struct ContextMenu {
     track: Track,
-    origin: Origin,
+    items: Vec<(&'static str, SharedString, Action)>,
     position: Point<Pixels>,
 }
 
@@ -95,11 +96,13 @@ impl Root {
         cx: &mut Context<Self>,
     ) {
         self.enter_overlay(window, cx);
+        let items = self.menu_items(&track, origin);
         self.menu = Some(ContextMenu {
             track,
-            origin,
+            items,
             position,
         });
+        self.menu_shown = self.menu.clone();
         cx.notify();
     }
 
@@ -109,8 +112,11 @@ impl Root {
         cx.notify();
     }
 
-    fn menu_items(&self, menu: &ContextMenu) -> Vec<(&'static str, SharedString, Action)> {
-        let track = &menu.track;
+    fn menu_items(
+        &self,
+        track: &Track,
+        origin: Origin,
+    ) -> Vec<(&'static str, SharedString, Action)> {
         let liked = self.library.is_liked(&track.id);
         let mut items: Vec<(_, SharedString, _)> = vec![
             ("playlist_play", "次に再生".into(), Action::PlayNext),
@@ -156,7 +162,7 @@ impl Root {
             items.push(("person", label, Action::Open(route)));
         }
 
-        match menu.origin {
+        match origin {
             Origin::Playlist(id, index) => items.push((
                 "delete",
                 "プレイリストから削除".into(),
@@ -219,11 +225,12 @@ impl Root {
 
     pub(super) fn render_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = &self.theme;
-        let menu = self.menu.as_ref()?;
-        let items = self.menu_items(menu).into_iter().enumerate();
+        let menu = self.menu_shown.as_ref()?;
+        let open = self.menu.is_some();
+        let items = menu.items.iter().cloned().enumerate();
         let panel = div()
             .id("context-menu")
-            .track_focus(&self.overlay_focus)
+            .when(open, |el| el.track_focus(&self.overlay_focus))
             .role(Role::Menu)
             .occlude()
             .flex()
@@ -255,7 +262,8 @@ impl Root {
                     }))
                     .child(icon(name, 20., t.on_surface_variant))
                     .child(div().flex_1().min_w_0().truncate().child(label))
-            }));
+            }))
+            .when(!open, |el| el.child(shield()));
         let close =
             |this: &mut Self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>| {
                 this.close_menu(window, cx);
@@ -266,14 +274,16 @@ impl Root {
                 .top_0()
                 .left_0()
                 .size_full()
-                .occlude()
-                .on_mouse_down(MouseButton::Left, cx.listener(close))
-                .on_mouse_down(MouseButton::Right, cx.listener(close))
+                .when(open, |el| {
+                    el.occlude()
+                        .on_mouse_down(MouseButton::Left, cx.listener(close))
+                        .on_mouse_down(MouseButton::Right, cx.listener(close))
+                })
                 .child(
                     anchored()
                         .position(menu.position)
                         .snap_to_window_with_margin(px(8.))
-                        .child(enter("context-menu-enter", Enter::Rise, div().child(panel))),
+                        .child(reveal("context-menu-reveal", open, div().child(panel))),
                 )
                 .into_any_element(),
         )

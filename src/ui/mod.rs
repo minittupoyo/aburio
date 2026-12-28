@@ -149,6 +149,12 @@ pub struct Root {
     name_input: Entity<TextInput>,
     dialog: Option<playlist::Dialog>,
     menu: Option<menu::ContextMenu>,
+    /// 閉じるアニメーション中も描画するため、最後に開いたものを持つ
+    dialog_shown: Option<playlist::Dialog>,
+    menu_shown: Option<menu::ContextMenu>,
+    /// ダイアログを開いたときのプレイリストの数
+    targets_len: usize,
+    overlay_task: Task<()>,
     images: Entity<image_cache::LruImageCache>,
     pub pages: Vec<Page>,
     pub queue: Queue,
@@ -205,6 +211,9 @@ impl Focusable for Root {
         self.focus.clone()
     }
 }
+
+/// 不透明度のばねが収まるまでの時間
+const OVERLAY_EXIT: Duration = Duration::from_millis(200);
 
 fn is_dark_window(window: &Window) -> bool {
     matches!(
@@ -310,6 +319,10 @@ impl Root {
             name_input,
             dialog: None,
             menu: None,
+            dialog_shown: None,
+            menu_shown: None,
+            targets_len: 0,
+            overlay_task: Task::ready(()),
             images: cx.new(|_| Default::default()),
             pages: Vec::new(),
             queue: Queue::default(),
@@ -1002,6 +1015,7 @@ impl Root {
 
     /// ダイアログかメニューを開くときに呼ぶ
     fn enter_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        components::dismiss_tooltips();
         self.return_focus = window.focused(cx);
         window.focus(&self.overlay_focus, cx);
     }
@@ -1009,6 +1023,26 @@ impl Root {
     fn leave_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focus = self.return_focus.take();
         window.focus(focus.as_ref().unwrap_or(&self.focus), cx);
+        if cx.reduce_motion() {
+            self.drop_closed_overlays();
+            return;
+        }
+        self.overlay_task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(OVERLAY_EXIT).await;
+            let _ = this.update(cx, |this, cx| {
+                this.drop_closed_overlays();
+                cx.notify();
+            });
+        });
+    }
+
+    fn drop_closed_overlays(&mut self) {
+        if self.dialog.is_none() {
+            self.dialog_shown = None;
+        }
+        if self.menu.is_none() {
+            self.menu_shown = None;
+        }
     }
 
     /// Tabで選んだ部品が見えるまでスクロールする
@@ -1084,6 +1118,7 @@ impl Root {
         let in_menu = self.menu.is_some();
         if key == "tab" || (in_menu && matches!(key, "up" | "down")) {
             let backward = event.keystroke.modifiers.shift || key == "up";
+            self.drop_closed_overlays();
             self.move_focus(backward, window, cx);
             cx.stop_propagation();
             return;

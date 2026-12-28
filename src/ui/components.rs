@@ -1,6 +1,11 @@
 //! M3 Expressiveのコンポーネント
 
-use std::{f32::consts::TAU, sync::Arc, time::Duration};
+use std::{
+    f32::consts::TAU,
+    sync::Arc,
+    sync::atomic::{AtomicUsize, Ordering},
+    time::Duration,
+};
 
 use gpui::{
     Animation, AnimationExt, AnyElement, AnyView, App, AppContext, BorderStyle, Bounds, Context,
@@ -345,6 +350,7 @@ pub fn ui_font() -> Font {
 }
 
 struct Tooltip {
+    generation: usize,
     text: SharedString,
     bg: Hsla,
     fg: Hsla,
@@ -352,6 +358,9 @@ struct Tooltip {
 
 impl Render for Tooltip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        if self.generation != TOOLTIP_GENERATION.load(Ordering::Relaxed) {
+            return div();
+        }
         // カーソルに重ならないように下へずらす
         div().pt_2().child(
             div()
@@ -369,6 +378,13 @@ impl Render for Tooltip {
     }
 }
 
+static TOOLTIP_GENERATION: AtomicUsize = AtomicUsize::new(0);
+
+/// 表示待ちも含め、今あるツールチップを出さないようにする
+pub fn dismiss_tooltips() {
+    TOOLTIP_GENERATION.fetch_add(1, Ordering::Relaxed);
+}
+
 /// `tooltip`に渡すハンドラ
 pub fn tip(
     text: impl Into<SharedString>,
@@ -376,9 +392,16 @@ pub fn tip(
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let text = text.into();
     let (bg, fg) = (t.inverse_surface, t.inverse_on_surface);
+    let generation = TOOLTIP_GENERATION.load(Ordering::Relaxed);
     move |_, cx| {
         let text = text.clone();
-        cx.new(|_| Tooltip { text, bg, fg }).into()
+        cx.new(|_| Tooltip {
+            generation,
+            text,
+            bg,
+            fg,
+        })
+        .into()
     }
 }
 
@@ -515,6 +538,30 @@ pub fn enter(id: impl Into<ElementId>, motion: Enter, el: Div) -> impl IntoEleme
                 Enter::Backward => el.left(rest * -32.),
             }
         })
+}
+
+/// `open`に合わせて現れたり消えたりする
+pub fn reveal(id: &'static str, open: bool, el: Div) -> impl IntoElement {
+    let to = if open { 1. } else { 0. };
+    let el = el.with_spring(
+        "reveal-fade",
+        SpringAnimation::new(theme::effects_default())
+            .to(to)
+            .from(0.),
+        |el, v: f32| el.opacity(v.clamp(0., 1.)),
+    );
+    div().relative().child(el).with_spring(
+        id,
+        SpringAnimation::new(theme::spatial_default())
+            .to(to)
+            .from(0.),
+        |el, v: f32| el.top(px(24. * (1. - v))),
+    )
+}
+
+/// 閉じるアニメーション中の要素を操作できなくする
+pub fn shield() -> Div {
+    div().absolute().top_0().left_0().size_full().occlude()
 }
 
 /// 時刻の桁がずれないように等幅数字にする

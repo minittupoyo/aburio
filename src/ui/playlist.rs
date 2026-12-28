@@ -1,8 +1,8 @@
 //! ローカルのプレイリスト
 
 use gpui::{
-    AnyElement, Context, Div, Focusable, Hsla, MouseButton, Role, SharedString, Window, div,
-    prelude::*, px,
+    AnimationExt, AnyElement, Context, Div, Focusable, Hsla, MouseButton, Role, SharedString,
+    SpringAnimation, Window, div, prelude::*, px,
 };
 
 use super::{
@@ -15,15 +15,16 @@ use crate::{
     library::Playlist,
     listenbrainz,
     model::Track,
-    theme::{Type, TypeScale},
+    theme::{self, Type, TypeScale},
 };
 
+#[derive(Clone)]
 pub(super) enum Dialog {
     Create,
     /// 曲の追加先を選ぶ
     Add(Box<Track>),
     Rename(u64),
-    Delete(u64),
+    Delete(u64, SharedString),
     ClearHistory,
     ListenBrainzToken,
     ListenBrainzUrl,
@@ -85,9 +86,11 @@ impl Root {
         });
         self.targets_scroll = Default::default();
         self.enter_overlay(window, cx);
-        if !matches!(dialog, Dialog::Delete(_) | Dialog::ClearHistory) {
+        if !matches!(dialog, Dialog::Delete(..) | Dialog::ClearHistory) {
             window.focus(&self.name_input.focus_handle(cx), cx);
         }
+        self.targets_len = self.library.playlists.len();
+        self.dialog_shown = Some(dialog.clone());
         self.dialog = Some(dialog);
         cx.notify();
     }
@@ -459,7 +462,11 @@ impl Root {
                                 )
                                 .on_click(cx.listener(
                                     move |this, _, window, cx| {
-                                        this.open_dialog(Dialog::Delete(id), window, cx);
+                                        let name =
+                                            this.library.playlist(id).map(|p| p.name.clone());
+                                        let dialog =
+                                            Dialog::Delete(id, name.unwrap_or_default().into());
+                                        this.open_dialog(dialog, window, cx);
                                     },
                                 )),
                             ),
@@ -531,7 +538,8 @@ impl Root {
 
     pub(super) fn render_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = &self.theme;
-        let dialog = self.dialog.as_ref()?;
+        let dialog = self.dialog_shown.as_ref()?;
+        let open = self.dialog.is_some();
         let name_field = div()
             .flex()
             .items_center()
@@ -641,8 +649,8 @@ impl Root {
                     .child(name_field);
                 (title.into(), body, submit("edit", "保存", cx))
             }
-            &Dialog::Delete(id) => {
-                let name = self.library.playlist(id).map_or("", |p| p.name.as_str());
+            Dialog::Delete(id, name) => {
+                let id = *id;
                 let delete = button(
                     "dialog-delete",
                     "delete",
@@ -683,7 +691,7 @@ impl Root {
 
         let panel = div()
             .id("dialog-panel")
-            .track_focus(&self.overlay_focus)
+            .when(open, |el| el.track_focus(&self.overlay_focus))
             .role(Role::Dialog)
             .aria_label(title.clone())
             .occlude()
@@ -704,7 +712,8 @@ impl Root {
                     .gap_2()
                     .child(cancel)
                     .child(confirm),
-            );
+            )
+            .when(!open, |el| el.child(shield()));
         Some(
             div()
                 .id("dialog")
@@ -715,10 +724,18 @@ impl Root {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(gpui::black().opacity(0.32))
-                .occlude()
-                .on_click(cx.listener(|this, _, window, cx| this.close_dialog(window, cx)))
-                .child(enter("dialog-enter", Enter::Rise, div().child(panel)))
+                .when(open, |el| {
+                    el.occlude()
+                        .on_click(cx.listener(|this, _, window, cx| this.close_dialog(window, cx)))
+                })
+                .child(reveal("dialog-reveal", open, div().child(panel)))
+                .with_spring(
+                    "dialog-scrim",
+                    SpringAnimation::new(theme::effects_default())
+                        .to(if open { 1. } else { 0. })
+                        .from(0.),
+                    |el, v: f32| el.bg(gpui::black().opacity(0.32 * v.clamp(0., 1.))),
+                )
                 .into_any_element(),
         )
     }
@@ -726,6 +743,12 @@ impl Root {
     /// 追加先の一覧
     fn playlist_targets(&self, track: &Track, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = &self.theme;
+        // 閉じている間に、作成した分の行を増やさない
+        let limit = if self.dialog.is_some() {
+            usize::MAX
+        } else {
+            self.targets_len
+        };
         div()
             .id("playlist-targets")
             .flex()
@@ -737,7 +760,7 @@ impl Root {
             .on_any_mouse_down(keep_default_focus)
             .track_scroll(&self.targets_scroll.handle)
             .on_scroll(self.targets_scroll.listener())
-            .children(self.library.playlists.iter().map(|playlist| {
+            .children(self.library.playlists.iter().take(limit).map(|playlist| {
                 let (id, track) = (playlist.id, track.clone());
                 pressable(
                     ("playlist-target", id as usize),
