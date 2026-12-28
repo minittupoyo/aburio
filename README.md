@@ -11,6 +11,20 @@ GPUI製のYouTube Musicデスクトップクライアント。デザインはMat
 
 yt-dlpとDenoは初回起動時に公式のリリースから取得し、SHA-256を検証してアプリのデータフォルダ(Linuxは`~/.local/share/aburio/bin`)に置く。合計約190MB。yt-dlpは自動で更新する。手元のものを使う場合は環境変数`ABURIO_YTDLP`、`ABURIO_DENO`で指定する。
 
+## インストール(Arch Linux)
+
+x86_64では、`/etc/pacman.conf`に次を追記して`sudo pacman -Syu aburio-bin`を実行します。以降の更新は`pacman -Syu`で届きます。
+
+```ini
+[aburio]
+SigLevel = Optional TrustAll
+Server = https://github.com/minittupoyo/aburio/releases/latest/download
+```
+
+パッケージには署名していません。`SigLevel = Optional TrustAll`は署名を検証せずに導入する設定です。
+
+リポジトリを追加しない場合やaarch64では、[リリース](https://github.com/minittupoyo/aburio/releases/latest)の`.pkg.tar.zst`を`sudo pacman -U <ファイル>`で導入します。
+
 ## ビルド
 
 ```sh
@@ -35,7 +49,7 @@ GitHub Actions(`.github/workflows/build.yml`)が、各環境のインストー�
 - WindowsとmacOSのインストーラーは署名していないため、初回に警告が出る
 - アンインストールしても、プレイリストなどのデータは残る
 
-debとrpmを使わないLinuxでは、`aburio`をPATHの通った場所に置いて次を実行すると、アプリ一覧に登録される。
+deb、rpm、Arch Linuxのパッケージを使わないLinuxでは、`aburio`をPATHの通った場所に置いて次を実行すると、アプリ一覧に登録される。
 
 ```sh
 install -Dm644 packaging/aburio.desktop ~/.local/share/applications/aburio.desktop
@@ -51,7 +65,7 @@ git tag v<バージョン>
 git push origin main v<バージョン>
 ```
 
-`.github/workflows/release.yml`が各環境をビルドし、インストーラー、Linuxのtar.gz、Windowsのzip、`SHA256SUMS`を付けたリリースを下書きで作る。内容を確認してから公開する。Actionsの画面から手動で実行すると、リリースは作らず添付ファイルの生成だけを確認できる。
+`.github/workflows/release.yml`が各環境をビルドし、インストーラー、Linuxのtar.gz、Arch Linuxのパッケージとリポジトリのデータベース、Windowsのzip、`SHA256SUMS`を付けたリリースを下書きで作る。内容を確認してから公開する。Actionsの画面から手動で実行すると、リリースは作らず添付ファイルの生成だけを確認できる。
 
 ## 歌詞
 

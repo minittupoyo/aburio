@@ -57,8 +57,17 @@ jobs:
           mv "$dir/target/release/aburio.exe" "$dir/"
           rm -r "$dir/target"
           (cd "$RUNNER_TEMP" && zip -qr "$assets/$name.zip" "$name")
-          (cd "$assets" && sha256sum -- * > ../SHA256SUMS && mv ../SHA256SUMS .)
-          ls -l "$assets"
+      - name: Package for Arch Linux
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/assets:/assets" \
+            archlinux:base-devel /src/packaging/package-arch.sh "$version" /assets
+      - name: Checksums
+        run: |
+          cd "$RUNNER_TEMP/assets"
+          sha256sum -- * > ../SHA256SUMS
+          mv ../SHA256SUMS .
+          ls -l
       - name: Create draft release
         if: github.ref_type == 'tag'
         env:

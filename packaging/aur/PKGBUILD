@@ -1,0 +1,27 @@
+# Maintainer: minittupoyo <minittupoyo@users.noreply.github.com>
+pkgname=aburio-bin
+pkgver=0.2.1
+pkgrel=1
+pkgdesc='YouTube Music desktop client built with GPUI'
+arch=('x86_64' 'aarch64')
+url='https://github.com/minittupoyo/aburio'
+license=('GPL-3.0-only' 'OFL-1.1' 'Apache-2.0')
+depends=('alsa-lib' 'gcc-libs' 'glibc' 'hicolor-icon-theme' 'libxcb'
+         'libxkbcommon' 'libxkbcommon-x11' 'vulkan-icd-loader' 'wayland')
+optdepends=('vulkan-driver: GPU rendering')
+provides=('aburio')
+conflicts=('aburio')
+options=('!strip' '!debug')
+source_x86_64=("$url/releases/download/v$pkgver/aburio-$pkgver-linux-x86_64.tar.gz")
+source_aarch64=("$url/releases/download/v$pkgver/aburio-$pkgver-linux-aarch64.tar.gz")
+sha256sums_x86_64=('6d7400f1ff4dadd17d62467656834d8d415189fb70795f6939fa869393cfc9d3')
+sha256sums_aarch64=('cbfd2f8e67b8c375590945df877fbd3b5a27fb3ffed27728d122b8f874b30633')
+
+package() {
+  cd "aburio-$pkgver-linux-$CARCH"
+  install -Dm755 aburio "$pkgdir/usr/bin/aburio"
+  install -Dm644 packaging/aburio.desktop "$pkgdir/usr/share/applications/aburio.desktop"
+  install -Dm644 assets/app/aburio.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/aburio.svg"
+  install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" \
+    LICENSE THIRD_PARTY.md assets/LICENSE-material-symbols assets/fonts/LICENSE-*
+}
