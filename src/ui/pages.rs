@@ -321,7 +321,8 @@ impl Root {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .track_scroll(&page.scroll)
+                    .track_scroll(&page.scroll.handle)
+                    .on_scroll(page.scroll.listener())
                     // 横方向の操作で縦に動かないようにする
                     .restrict_scroll_to_axis()
                     .px_8()
@@ -1138,6 +1139,10 @@ impl Root {
                     .child(tab("tab-lyrics", "歌詞", Panel::Lyrics, cx)),
             )
             .child({
+                let smooth = match panel {
+                    Panel::Queue => &self.queue_scroll,
+                    Panel::Lyrics => &self.lyrics_scroll,
+                };
                 let scroll = div()
                     .id(match panel {
                         Panel::Queue => "panel-queue",
@@ -1145,10 +1150,11 @@ impl Root {
                     })
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll();
+                    .overflow_y_scroll()
+                    .track_scroll(&smooth.handle)
+                    .on_scroll(smooth.listener());
                 match &self.lyrics {
                     Lyrics::Synced(lines) if panel == Panel::Lyrics => scroll
-                        .track_scroll(&self.lyrics_scroll)
                         .on_scroll(cx.listener(|this, _, _, _| {
                             this.lyrics_hold = Some(Instant::now());
                         }))

@@ -7,6 +7,7 @@ mod now_playing;
 mod pages;
 mod player_bar;
 mod playlist;
+mod scroll;
 mod settings;
 mod titlebar;
 
@@ -87,7 +88,7 @@ pub struct Page {
     id: u64,
     pub route: Route,
     pub content: Content,
-    pub scroll: ScrollHandle,
+    pub scroll: scroll::SmoothScroll,
     /// 概要を全文表示しているか
     pub expanded: bool,
     /// 開閉の動きに使う概要の高さ。閉じた状態と全文の順
@@ -143,7 +144,8 @@ pub struct Root {
     now_tab: Panel,
     pub lyrics: Lyrics,
     lyrics_id: String,
-    pub lyrics_scroll: ScrollHandle,
+    pub lyrics_scroll: scroll::SmoothScroll,
+    pub queue_scroll: scroll::SmoothScroll,
     /// 手動でスクロールした時刻。しばらく自動追従を止める
     pub lyrics_hold: Option<Instant>,
     lyrics_frame: Option<Instant>,
@@ -252,7 +254,8 @@ impl Root {
             now_tab: Panel::Queue,
             lyrics: Lyrics::Missing,
             lyrics_id: String::new(),
-            lyrics_scroll: ScrollHandle::new(),
+            lyrics_scroll: Default::default(),
+            queue_scroll: Default::default(),
             lyrics_hold: None,
             lyrics_frame: None,
             position: 0.,
@@ -305,7 +308,7 @@ impl Root {
             id: self.next_page_id,
             route,
             content: Content::Loading,
-            scroll: ScrollHandle::new(),
+            scroll: Default::default(),
             expanded: false,
             description_heights: Default::default(),
             shelf_scrolls: Default::default(),
@@ -566,7 +569,7 @@ impl Root {
         if self.visible_panel() != Some(Panel::Lyrics) || id == self.lyrics_id {
             return;
         }
-        self.lyrics_scroll = ScrollHandle::new();
+        self.lyrics_scroll = Default::default();
         self.lyrics_hold = None;
         // 読み込み中は長さが確定していないので、完了後に取得する
         if self.resolving {
@@ -612,7 +615,7 @@ impl Root {
             return None;
         }
         let ix = lyrics::current_lines(lines, self.position).start;
-        let scroll = &self.lyrics_scroll;
+        let scroll = &self.lyrics_scroll.handle;
         let item = scroll.bounds_for_item(ix)?;
         let view = scroll.bounds();
         let max = scroll.max_offset().y.max(px(0.));
@@ -634,9 +637,10 @@ impl Root {
             .lyrics_frame
             .replace(now)
             .map_or(0.007, |last| (now - last).as_secs_f32().min(0.033));
-        let offset = self.lyrics_scroll.offset();
+        let offset = self.lyrics_scroll.handle.offset();
         let step = distance * (1. - (-6. * elapsed).exp());
         self.lyrics_scroll
+            .handle
             .set_offset(point(offset.x, offset.y + step));
         window.request_animation_frame();
     }
@@ -922,6 +926,11 @@ impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_lyrics(window);
         self.follow_shelves(window);
+        if let Some(page) = self.pages.last() {
+            page.scroll.update(window);
+        }
+        self.lyrics_scroll.update(window);
+        self.queue_scroll.update(window);
         let budget = self.library.settings.image_cache_mb * 1024 * 1024;
         self.images
             .update(cx, |images, cx| images.trim(budget, window, cx));
