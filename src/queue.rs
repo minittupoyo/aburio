@@ -27,7 +27,11 @@ impl Queue {
         self.index = index.min(tracks.len().saturating_sub(1));
         self.original = tracks.clone();
         self.tracks = tracks;
-        if self.shuffle {
+        if self.shuffle && self.index < self.tracks.len() {
+            // 開始曲より前の曲も再生されるように、先頭へ移してから混ぜる
+            let start = self.tracks.remove(self.index);
+            self.tracks.insert(0, start);
+            self.index = 0;
             self.shuffle_upcoming();
         }
     }
@@ -150,6 +154,19 @@ mod tests {
 
     fn ids(q: &Queue) -> Vec<&str> {
         q.tracks.iter().map(|t| t.id.as_str()).collect()
+    }
+
+    #[test]
+    fn shuffles_every_track_after_the_start() {
+        let mut q = Queue {
+            shuffle: true,
+            ..Default::default()
+        };
+        q.replace(tracks(10), 7);
+        assert_eq!((q.index, q.current().unwrap().id.as_str()), (0, "7"));
+        assert_eq!(q.tracks.len(), 10);
+        q.toggle_shuffle();
+        assert_eq!(q.index, 7);
     }
 
     #[test]

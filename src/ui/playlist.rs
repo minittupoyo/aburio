@@ -501,7 +501,7 @@ impl Root {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let start = std::time::UNIX_EPOCH
                         .elapsed()
-                        .map_or(0, |d| d.subsec_nanos() as usize)
+                        .map_or(0, |d| d.subsec_nanos() as usize / 100)
                         % shuffled.len();
                     this.queue.shuffle = true;
                     this.play_tracks(shuffled.clone(), start, cx);
