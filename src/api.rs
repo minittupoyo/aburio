@@ -16,6 +16,26 @@ use crate::{
 };
 
 const MAX_TRACKS: usize = 500;
+/// YouTubeのプレイリストの上限
+const MAX_IMPORT_TRACKS: usize = 5000;
+
+/// YouTubeのURLからプレイリストIDを取り出す
+pub fn playlist_id(url: &str) -> Option<String> {
+    let url = url.trim();
+    let url = if url.contains("://") {
+        url.to_string()
+    } else {
+        format!("https://{url}")
+    };
+    let url = reqwest::Url::parse(&url).ok()?;
+    let host = url.host_str()?;
+    let youtube = ["youtube.com", "www.youtube.com", "m.youtube.com"];
+    if !youtube.contains(&host) && host != "music.youtube.com" && host != "youtu.be" {
+        return None;
+    }
+    let (_, id) = url.query_pairs().find(|(key, _)| key == "list")?;
+    (!id.is_empty()).then(|| id.into_owned())
+}
 
 pub struct SearchResults {
     pub tracks: Vec<Track>,
@@ -498,6 +518,17 @@ impl Api {
         .await
     }
 
+    /// インポートするプレイリストの名前と曲
+    pub async fn playlist_tracks(self, id: String) -> Result<(String, Vec<Track>)> {
+        net::run(async move {
+            let q = self.q();
+            let mut p = q.music_playlist(id).await?;
+            p.tracks.extend_limit(&q, MAX_IMPORT_TRACKS).await?;
+            Ok((p.name, tracks(p.tracks.items)))
+        })
+        .await
+    }
+
     pub async fn radio(self, seed: Track, hide_videos: bool) -> Result<Vec<Track>> {
         net::run(async move {
             let q = self.q();
@@ -529,5 +560,25 @@ impl Api {
             })
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::playlist_id;
+
+    #[test]
+    fn extracts_playlist_ids() {
+        for url in [
+            "https://www.youtube.com/playlist?list=PLabc",
+            "https://music.youtube.com/playlist?list=PLabc&si=x",
+            "youtube.com/watch?v=xyz&list=PLabc",
+            " https://youtu.be/xyz?list=PLabc ",
+        ] {
+            assert_eq!(playlist_id(url).as_deref(), Some("PLabc"), "{url}");
+        }
+        assert_eq!(playlist_id("https://www.youtube.com/watch?v=xyz"), None);
+        assert_eq!(playlist_id("https://example.com/playlist?list=PLabc"), None);
+        assert_eq!(playlist_id("PLabc"), None);
     }
 }

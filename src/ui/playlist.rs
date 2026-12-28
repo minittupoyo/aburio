@@ -10,7 +10,7 @@ use super::{
     components::*,
     pages::{CARD_SIZE, ListKind},
 };
-use crate::{library::Playlist, listenbrainz, model::Track};
+use crate::{api, library::Playlist, listenbrainz, model::Track};
 
 pub(super) enum Dialog {
     Create,
@@ -21,6 +21,8 @@ pub(super) enum Dialog {
     ClearHistory,
     ListenBrainzToken,
     ListenBrainzUrl,
+    /// YouTubeのURLから読み込む
+    Import,
 }
 
 struct DraggedTrack {
@@ -68,6 +70,7 @@ impl Root {
         let placeholder = match dialog {
             Dialog::ListenBrainzToken => "ユーザートークン",
             Dialog::ListenBrainzUrl => listenbrainz::DEFAULT_URL,
+            Dialog::Import => "YouTubeのプレイリストのURL",
             _ => "新しいプレイリストの名前",
         };
         self.name_input.update(cx, |input, cx| {
@@ -111,6 +114,10 @@ impl Root {
                 self.save_listenbrainz(dialog, name, window, cx);
                 return;
             }
+            Some(Dialog::Import) => {
+                self.import_playlist(&name, window, cx);
+                return;
+            }
             other => {
                 self.dialog = other;
                 return;
@@ -122,6 +129,46 @@ impl Root {
         self.library.save();
         self.close_dialog(window, cx);
         self.notify_message(message, cx);
+    }
+
+    fn import_playlist(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = api::playlist_id(url) else {
+            // 直せるようにダイアログは閉じない
+            self.dialog = Some(Dialog::Import);
+            self.notify_message("プレイリストのURLではありません", cx);
+            return;
+        };
+        self.close_dialog(window, cx);
+        self.notify_message("プレイリストを読み込んでいます", cx);
+        let fetch = self.api.clone().playlist_tracks(id);
+        cx.spawn(async move |this, cx| {
+            let result = fetch.await;
+            let _ = this.update(cx, |this, cx| {
+                let message = match result {
+                    Ok((name, tracks)) => this.add_imported(name, tracks),
+                    Err(e) => format!("プレイリストを読み込めません: {e:#}"),
+                };
+                this.notify_message(message, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// 戻り値は結果のメッセージ
+    fn add_imported(&mut self, name: String, mut tracks: Vec<Track>) -> String {
+        if self.library.settings.hide_videos {
+            tracks.retain(|t| !t.video);
+        }
+        if tracks.is_empty() {
+            return format!("「{name}」に追加できる曲がありません");
+        }
+        let playlist = self.library.create_playlist(name.clone());
+        for track in tracks {
+            playlist.add(track);
+        }
+        let count = playlist.tracks.len();
+        self.library.save();
+        format!("「{name}」をインポートしました({count}曲)")
     }
 
     fn save_listenbrainz(
@@ -257,11 +304,28 @@ impl Root {
             .justify_between()
             .child(headline("プレイリスト"))
             .child(
-                button("new-playlist", "add", "新規作成", ButtonStyle::Tonal, t).on_click(
-                    cx.listener(|this, _, window, cx| {
-                        this.open_dialog(Dialog::Create, window, cx);
-                    }),
-                ),
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(
+                        button(
+                            "import-playlist",
+                            "playlist_add",
+                            "インポート",
+                            ButtonStyle::Tonal,
+                            t,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_dialog(Dialog::Import, window, cx);
+                        })),
+                    )
+                    .child(
+                        button("new-playlist", "add", "新規作成", ButtonStyle::Tonal, t).on_click(
+                            cx.listener(|this, _, window, cx| {
+                                this.open_dialog(Dialog::Create, window, cx);
+                            }),
+                        ),
+                    ),
             );
         let list = if self.library.playlists.is_empty() {
             div()
@@ -508,6 +572,23 @@ impl Root {
                     .children(targets)
                     .child(name_field);
                 (title.into(), body, submit("add", "作成", cx))
+            }
+            Dialog::Import => {
+                let body = div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_color(t.on_surface_variant)
+                            .child("公開または限定公開のプレイリストを読み込めます。"),
+                    )
+                    .child(name_field);
+                (
+                    "プレイリストをインポート".into(),
+                    body,
+                    submit("playlist_add", "インポート", cx),
+                )
             }
             Dialog::Rename(_) => {
                 let body = div().child(name_field);
