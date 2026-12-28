@@ -1,8 +1,8 @@
 //! 設定画面
 
 use gpui::{
-    AnimationExt, AnyElement, Context, Div, FontWeight, SharedString, SpringAnimation, Stateful,
-    Task, div, prelude::*, px,
+    AnimationExt, AnyElement, Context, Div, FontWeight, Role, SharedString, SpringAnimation,
+    Stateful, Task, div, prelude::*, px,
 };
 
 use super::{Root, components::*, playlist::Dialog};
@@ -95,7 +95,9 @@ impl Root {
             .gap(px(2.))
             .children(IMAGE_CACHE_CHOICES.map(|mb| {
                 let selected = settings.image_cache_mb == mb;
-                pressable(("image-cache", mb), 20., 8.)
+                pressable(("image-cache", mb), format!("{mb}MB"), 20., 8., t)
+                    .role(Role::RadioButton)
+                    .aria_toggled(toggled(selected))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -116,7 +118,7 @@ impl Root {
                     .child(format!("{mb}MB"))
             }));
         let action = |id: &'static str, icon: &str, label: &'static str| {
-            button(id, icon, label, ButtonStyle::Tonal, t)
+            button(id, icon, label, ButtonSize::Small, ButtonStyle::Tonal, t)
         };
 
         let token = if settings.listenbrainz_token.is_empty() {
@@ -266,9 +268,15 @@ impl Root {
         dialog: fn() -> Dialog,
         cx: &mut Context<Self>,
     ) -> Pressable {
-        button(id, "edit", "変更", ButtonStyle::Tonal, &self.theme).on_click(
-            cx.listener(move |this, _, window, cx| this.open_dialog(dialog(), window, cx)),
+        button(
+            id,
+            "edit",
+            "変更",
+            ButtonSize::Small,
+            ButtonStyle::Tonal,
+            &self.theme,
         )
+        .on_click(cx.listener(move |this, _, window, cx| this.open_dialog(dialog(), window, cx)))
     }
 
     /// 行全体を押して切り替える
@@ -311,7 +319,16 @@ impl Root {
                         .left(px(6. - 4. * v + 20. * v))
                 },
             ));
-        setting_row(title, description, t)
+        operable(setting_row(title, description, t), Role::Switch, title)
+            .aria_description(description)
+            .aria_toggled(toggled(on))
+            // 枠の分だけ余白を減らし、中身を動かさない
+            .focus_visible(|s| {
+                s.border(px(3.))
+                    .border_color(t.secondary)
+                    .px(px(13.))
+                    .py(px(9.))
+            })
             .cursor_pointer()
             .hover(|s| s.bg(t.surface_container_high))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_setting(toggle, cx)))

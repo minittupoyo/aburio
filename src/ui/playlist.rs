@@ -1,8 +1,8 @@
 //! ローカルのプレイリスト
 
 use gpui::{
-    AnyElement, Context, Div, Focusable, FontWeight, Hsla, MouseButton, SharedString, Stateful,
-    Window, div, prelude::*, px,
+    AnyElement, Context, Div, Focusable, FontWeight, Hsla, MouseButton, Role, SharedString,
+    Stateful, Window, div, prelude::*, px,
 };
 
 use super::{
@@ -78,7 +78,7 @@ impl Root {
             input.set_text(&text.unwrap_or_default(), window, cx)
         });
         if matches!(dialog, Dialog::Delete(_) | Dialog::ClearHistory) {
-            window.focus(&self.focus, cx);
+            window.focus(&self.dialog_focus, cx);
         } else {
             window.focus(&self.name_input.focus_handle(cx), cx);
         }
@@ -312,6 +312,7 @@ impl Root {
                             "import-playlist",
                             "playlist_add",
                             "インポート",
+                            ButtonSize::Small,
                             ButtonStyle::Tonal,
                             t,
                         )
@@ -320,11 +321,17 @@ impl Root {
                         })),
                     )
                     .child(
-                        button("new-playlist", "add", "新規作成", ButtonStyle::Tonal, t).on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.open_dialog(Dialog::Create, window, cx);
-                            }),
-                        ),
+                        button(
+                            "new-playlist",
+                            "add",
+                            "新規作成",
+                            ButtonSize::Small,
+                            ButtonStyle::Tonal,
+                            t,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_dialog(Dialog::Create, window, cx);
+                        })),
                     ),
             );
         let list = if self.library.playlists.is_empty() {
@@ -349,32 +356,39 @@ impl Root {
     ) -> impl IntoElement + use<> {
         let t = &self.theme;
         let route = Route::Playlist(playlist.id);
-        pressable(("playlist-card", playlist.id as usize), 28., 16.)
-            .flex()
-            .flex_col()
-            .gap_1()
-            .w(px(CARD_SIZE + 16.))
-            .p_2()
-            .cursor_pointer()
-            .hover(|s| s.bg(t.surface_container_high))
-            .on_click(cx.listener(move |this, _, _, cx| this.navigate(route.clone(), cx)))
-            .child(artwork(&cover(playlist), CARD_SIZE, 20., t))
-            .child(
-                div().flex().pt_1().child(
-                    div()
-                        .id("card-title")
-                        .truncate()
-                        .font_weight(FontWeight::BOLD)
-                        .tooltip(tip(playlist.name.clone(), t))
-                        .child(playlist.name.clone()),
-                ),
-            )
-            .child(
+        pressable(
+            ("playlist-card", playlist.id as usize),
+            playlist.name.clone(),
+            28.,
+            16.,
+            t,
+        )
+        .inner_ring()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .w(px(CARD_SIZE + 16.))
+        .p_2()
+        .cursor_pointer()
+        .hover(|s| s.bg(t.surface_container_high))
+        .on_click(cx.listener(move |this, _, _, cx| this.navigate(route.clone(), cx)))
+        .child(artwork(&cover(playlist), CARD_SIZE, 20., t))
+        .child(
+            div().flex().pt_1().child(
                 div()
-                    .text_size(px(12.))
-                    .text_color(t.on_surface_variant)
-                    .child(format!("{}曲", playlist.tracks.len())),
-            )
+                    .id("card-title")
+                    .truncate()
+                    .font_weight(FontWeight::BOLD)
+                    .tooltip(tip(playlist.name.clone(), t))
+                    .child(playlist.name.clone()),
+            ),
+        )
+        .child(
+            div()
+                .text_size(px(12.))
+                .text_color(t.on_surface_variant)
+                .child(format!("{}曲", playlist.tracks.len())),
+        )
     }
 
     pub(super) fn render_playlist(&self, id: u64, cx: &mut Context<Self>) -> AnyElement {
@@ -482,6 +496,7 @@ impl Root {
                     "play-all",
                     "play_arrow-fill",
                     "再生",
+                    ButtonSize::Medium,
                     ButtonStyle::Filled,
                     t,
                 )
@@ -495,6 +510,7 @@ impl Root {
                     "shuffle-all",
                     "shuffle",
                     "シャッフル",
+                    ButtonSize::Medium,
                     ButtonStyle::Tonal,
                     t,
                 )
@@ -530,28 +546,35 @@ impl Root {
             .child(div().flex_1().min_w_0().child(self.name_input.clone()));
         let cancel = button(
             "dialog-cancel",
-            "close",
+            None,
             "キャンセル",
-            ButtonStyle::Tonal,
+            ButtonSize::Small,
+            ButtonStyle::Text,
             t,
         )
         .on_click(cx.listener(|this, _, window, cx| this.close_dialog(window, cx)));
 
         // 名前を確定するボタン
         let submit = |icon: &str, label: &'static str, cx: &mut Context<Self>| {
-            button("dialog-submit", icon, label, ButtonStyle::Filled, t).on_click(cx.listener(
-                |this, _, window, cx| {
-                    let name = this.name_input.read(cx).text().trim().to_string();
-                    // 空欄での保存は設定の解除
-                    let clearable = matches!(
-                        this.dialog,
-                        Some(Dialog::ListenBrainzToken | Dialog::ListenBrainzUrl)
-                    );
-                    if clearable || !name.is_empty() {
-                        this.submit_name(name, window, cx);
-                    }
-                },
-            ))
+            button(
+                "dialog-submit",
+                icon,
+                label,
+                ButtonSize::Small,
+                ButtonStyle::Filled,
+                t,
+            )
+            .on_click(cx.listener(|this, _, window, cx| {
+                let name = this.name_input.read(cx).text().trim().to_string();
+                // 空欄での保存は設定の解除
+                let clearable = matches!(
+                    this.dialog,
+                    Some(Dialog::ListenBrainzToken | Dialog::ListenBrainzUrl)
+                );
+                if clearable || !name.is_empty() {
+                    this.submit_name(name, window, cx);
+                }
+            }))
         };
 
         let (title, body, confirm): (SharedString, Div, _) = match dialog {
@@ -616,23 +639,37 @@ impl Root {
             }
             &Dialog::Delete(id) => {
                 let name = self.library.playlist(id).map_or("", |p| p.name.as_str());
-                let delete = button("dialog-delete", "delete", "削除", ButtonStyle::Filled, t)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.delete_playlist(id, window, cx);
-                    }));
+                let delete = button(
+                    "dialog-delete",
+                    "delete",
+                    "削除",
+                    ButtonSize::Small,
+                    ButtonStyle::Filled,
+                    t,
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.delete_playlist(id, window, cx);
+                }));
                 let body = div()
                     .text_color(t.on_surface_variant)
                     .child(format!("「{name}」を削除します。元に戻せません。"));
                 ("プレイリストを削除".into(), body, delete)
             }
             Dialog::ClearHistory => {
-                let delete = button("dialog-delete", "delete", "消去", ButtonStyle::Filled, t)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.library.history.clear();
-                        this.library.save();
-                        this.close_dialog(window, cx);
-                        this.notify_message("再生履歴を消去しました", cx);
-                    }));
+                let delete = button(
+                    "dialog-delete",
+                    "delete",
+                    "消去",
+                    ButtonSize::Small,
+                    ButtonStyle::Filled,
+                    t,
+                )
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.library.history.clear();
+                    this.library.save();
+                    this.close_dialog(window, cx);
+                    this.notify_message("再生履歴を消去しました", cx);
+                }));
                 let body = div()
                     .text_color(t.on_surface_variant)
                     .child("再生履歴をすべて消去します。元に戻せません。");
@@ -641,6 +678,10 @@ impl Root {
         };
 
         let panel = div()
+            .id("dialog-panel")
+            .track_focus(&self.dialog_focus)
+            .role(Role::Dialog)
+            .aria_label(title.clone())
             .occlude()
             .flex()
             .flex_col()

@@ -4,7 +4,7 @@ use std::{ops::Range, time::Instant};
 
 use gpui::{
     AnimationExt, AnyElement, Context, Div, Focusable, FontWeight, HighlightStyle, InteractiveText,
-    MouseButton, Pixels, SharedString, SpringAnimation, Stateful, StyledText, UnderlineStyle,
+    MouseButton, Pixels, Role, SharedString, SpringAnimation, Stateful, StyledText, UnderlineStyle,
     canvas, div, prelude::*, px, rgb,
 };
 
@@ -101,9 +101,9 @@ impl Root {
             .flex_col()
             .flex_none()
             .items_center()
-            .gap_3()
+            .gap_1()
             .w(px(96.))
-            .pb_2()
+            .pb_1()
             .when(!CUSTOM_TITLEBAR, |el| el.pt_6())
             .children(items.into_iter().map(|(route, name, label)| {
                 let selected = current == Some(&route);
@@ -113,12 +113,15 @@ impl Root {
                     (name.to_string(), t.on_surface_variant)
                 };
                 let pill = t.secondary_container;
-                div()
-                    .id(label)
+                pressable(label, label, 16., 16., t)
+                    .inner_ring()
+                    .role(Role::Tab)
+                    .aria_selected(selected)
                     .flex()
                     .flex_col()
                     .items_center()
                     .gap_1()
+                    .py_1()
                     .w_full()
                     .cursor_pointer()
                     .when(route == Route::Settings, |el| el.mt_auto())
@@ -197,20 +200,26 @@ impl Root {
                         .child(div().flex().flex_wrap().gap_2().children(
                             explore.genres.iter().map(|genre| {
                                 let route = Route::Genre(genre.id.clone(), genre.name.clone());
-                                pressable(SharedString::from(genre.id.clone()), 20., 8.)
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .h(px(40.))
-                                    .px_4()
-                                    .bg(t.surface_container_high)
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(t.surface_container_highest))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.navigate(route.clone(), cx)
-                                    }))
-                                    .child(div().size(px(12.)).rounded(px(4.)).bg(rgb(genre.color)))
-                                    .child(genre.name.clone())
+                                pressable(
+                                    SharedString::from(genre.id.clone()),
+                                    genre.name.clone(),
+                                    20.,
+                                    8.,
+                                    t,
+                                )
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .h(px(40.))
+                                .px_4()
+                                .bg(t.surface_container_high)
+                                .cursor_pointer()
+                                .hover(|s| s.bg(t.surface_container_highest))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.navigate(route.clone(), cx)
+                                }))
+                                .child(div().size(px(12.)).rounded(px(4.)).bg(rgb(genre.color)))
+                                .child(genre.name.clone())
                             }),
                         )),
                 )
@@ -330,6 +339,7 @@ impl Root {
                                     "all-songs",
                                     "queue_music",
                                     "すべての曲を表示",
+                                    ButtonSize::Small,
                                     ButtonStyle::Tonal,
                                     t,
                                 )
@@ -403,7 +413,6 @@ impl Root {
             .child(
                 div()
                     .flex_none()
-                    .overflow_hidden()
                     .child(
                         icon_button("back", "arrow_back", "戻る", 48., ButtonStyle::Standard, t)
                             .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
@@ -415,7 +424,13 @@ impl Root {
                         } else {
                             0.
                         }),
-                        |el, v: f32| el.w(px(56. * v.max(0.))).opacity(v.clamp(0., 1.)),
+                        |el, v: f32| {
+                            el.w(px(56. * v.max(0.)))
+                                .opacity(v.clamp(0., 1.))
+                                // フォーカスの枠が切れないように、伸縮中だけ隠す
+                                .when(v < 0.999, |el| el.overflow_hidden())
+                                .when(v < 0.001, |el| el.invisible())
+                        },
                     ),
             )
             .child(
@@ -559,8 +574,15 @@ impl Root {
                     .child(error.to_string()),
             )
             .child(
-                button("retry", "repeat", "再試行", ButtonStyle::Tonal, t)
-                    .on_click(cx.listener(|this, _, _, cx| this.load_page(cx))),
+                button(
+                    "retry",
+                    "repeat",
+                    "再試行",
+                    ButtonSize::Small,
+                    ButtonStyle::Tonal,
+                    t,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.load_page(cx))),
             )
             .into_any_element()
     }
@@ -649,6 +671,7 @@ impl Root {
             "favorite-artist",
             name,
             label,
+            ButtonSize::Medium,
             ButtonStyle::Tonal,
             &self.theme,
         )
@@ -1122,37 +1145,44 @@ impl Root {
         } else {
             20.
         };
-        pressable(SharedString::from(format!("card-{}", card.id)), 28., 16.)
-            .flex()
-            .flex_col()
-            .flex_none()
-            .gap_1()
-            .w(px(CARD_SIZE + 16.))
-            .p_2()
-            .cursor_pointer()
-            .hover(|s| s.bg(t.surface_container_high))
-            .on_click(cx.listener(move |this, _, _, cx| this.navigate(route.clone(), cx)))
-            .child(artwork(&card.thumb, CARD_SIZE, radius, t))
-            .child(
-                div().flex().pt_1().child(
-                    div()
-                        .id("card-title")
-                        .truncate()
-                        .font_weight(FontWeight::BOLD)
-                        .tooltip(tip(card.title.clone(), t))
-                        .child(card.title.clone()),
-                ),
+        pressable(
+            SharedString::from(format!("card-{}", card.id)),
+            card.title.clone(),
+            28.,
+            16.,
+            t,
+        )
+        .inner_ring()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap_1()
+        .w(px(CARD_SIZE + 16.))
+        .p_2()
+        .cursor_pointer()
+        .hover(|s| s.bg(t.surface_container_high))
+        .on_click(cx.listener(move |this, _, _, cx| this.navigate(route.clone(), cx)))
+        .child(artwork(&card.thumb, CARD_SIZE, radius, t))
+        .child(
+            div().flex().pt_1().child(
+                div()
+                    .id("card-title")
+                    .truncate()
+                    .font_weight(FontWeight::BOLD)
+                    .tooltip(tip(card.title.clone(), t))
+                    .child(card.title.clone()),
+            ),
+        )
+        .child(
+            self.artist_links(
+                format!("card-artists-{}", card.id),
+                &card.artists,
+                &card.subtitle,
+                cx,
             )
-            .child(
-                self.artist_links(
-                    format!("card-artists-{}", card.id),
-                    &card.artists,
-                    &card.subtitle,
-                    cx,
-                )
-                .text_size(px(12.))
-                .text_color(t.on_surface_variant),
-            )
+            .text_size(px(12.))
+            .text_color(t.on_surface_variant),
+        )
     }
 
     /// 幅をばねで伸縮させる。中身の幅は固定して折り返しを防ぐ
@@ -1190,8 +1220,10 @@ impl Root {
         let tab = |id: &'static str, label: &'static str, value: Panel, cx: &mut Context<Self>| {
             let selected = panel == value;
             let first = value == Panel::Queue;
-            div()
-                .id(id)
+            let ring = if selected { t.on_primary } else { t.secondary };
+            operable(div().id(id), Role::Tab, label)
+                .aria_selected(selected)
+                .focus_visible(|s| s.border(px(3.)).border_color(ring))
                 .flex()
                 .flex_1()
                 .items_center()

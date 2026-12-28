@@ -125,6 +125,7 @@ pub struct Root {
     api: Api,
     pub theme: Theme,
     pub focus: FocusHandle,
+    dialog_focus: FocusHandle,
     pub input: Entity<TextInput>,
     /// プレイリスト名の入力欄
     name_input: Entity<TextInput>,
@@ -230,6 +231,11 @@ impl Root {
         })
         .detach();
 
+        let focus = cx.focus_handle();
+        cx.set_global(components::DefaultFocus(focus.clone()));
+        // フォーカス中の部品が消えてもキー操作を受け取る
+        cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx))
+            .detach();
         let library = Library::load();
         let mut player = Player::new();
         player.set_volume(library.volume);
@@ -243,7 +249,8 @@ impl Root {
         let mut this = Self {
             api,
             theme: Theme::from_seed(DEFAULT_SEED),
-            focus: cx.focus_handle(),
+            focus: focus.clone(),
+            dialog_focus: cx.focus_handle(),
             input,
             name_input,
             dialog: None,
@@ -919,9 +926,36 @@ impl Root {
         .detach();
     }
 
+    /// ダイアログ表示中は、その中だけで移動する
+    fn move_focus(&self, backward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let mut first = None;
+        loop {
+            if backward {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
+            }
+            let focused = window.focused(cx);
+            if self.dialog.is_none() || self.dialog_focus.contains_focused(window, cx) {
+                return;
+            }
+            // 一周しても見つからない
+            if focused.is_none() || focused == first {
+                window.focus(&self.dialog_focus, cx);
+                return;
+            }
+            first = first.or(focused);
+        }
+    }
+
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
         let ctrl = event.keystroke.modifiers.control || event.keystroke.modifiers.platform;
+        if key == "tab" && self.menu.is_none() {
+            self.move_focus(event.keystroke.modifiers.shift, window, cx);
+            cx.stop_propagation();
+            return;
+        }
         if self.dialog.is_some() {
             if key == "escape" {
                 self.close_dialog(window, cx);
@@ -942,6 +976,8 @@ impl Root {
             return;
         }
         match key {
+            // Tabで選んだ部品があれば、その部品を押す
+            "space" if !self.focus.is_focused(window) => return,
             "space" => self.toggle_play(cx),
             "right" if ctrl => self.next(cx),
             "left" if ctrl => self.previous(cx),

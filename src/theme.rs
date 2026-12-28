@@ -12,6 +12,7 @@ pub const DEFAULT_SEED: u32 = 0xff4e45;
 pub struct Theme {
     pub primary: Hsla,
     pub on_primary: Hsla,
+    pub secondary: Hsla,
     pub secondary_container: Hsla,
     pub on_secondary_container: Hsla,
     pub tertiary: Hsla,
@@ -44,6 +45,7 @@ impl Theme {
         Self {
             primary: hsla(s.primary),
             on_primary: hsla(s.on_primary),
+            secondary: hsla(s.secondary),
             secondary_container: hsla(s.secondary_container),
             on_secondary_container: hsla(s.on_secondary_container),
             tertiary: hsla(s.tertiary),

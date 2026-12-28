@@ -4,8 +4,8 @@ use std::{cell::Cell, rc::Rc};
 
 use gpui::{
     AnimationExt, Bounds, Context, Div, Empty, FontWeight, MouseButton, MouseDownEvent,
-    MouseUpEvent, Pixels, Point, SharedString, SpringAnimation, Stateful, canvas, div, prelude::*,
-    px,
+    MouseUpEvent, Pixels, Point, Role, SharedString, SpringAnimation, Stateful, canvas, div,
+    prelude::*, px,
 };
 
 use super::{Panel, Root, Route, components::*, menu::Origin, pages::like_label};
@@ -113,14 +113,6 @@ impl Root {
                 )
             });
 
-        let toggle_style = |on: bool| {
-            if on {
-                ButtonStyle::Tonal
-            } else {
-                ButtonStyle::Standard
-            }
-        };
-
         let progress = div()
             .flex()
             .items_center()
@@ -142,23 +134,23 @@ impl Root {
             .child(self.mute_button(cx))
             .child(self.volume_slider(cx).w(px(120.)))
             .child(
-                icon_button(
+                toggle_button(
                     "toggle-queue",
                     "queue_music",
                     "キュー",
                     40.,
-                    toggle_style(self.panel == Some(Panel::Queue)),
+                    self.panel == Some(Panel::Queue),
                     t,
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(Panel::Queue, cx))),
             )
             .child(
-                icon_button(
+                toggle_button(
                     "toggle-lyrics",
                     "lyrics",
                     "歌詞",
                     40.,
-                    toggle_style(self.panel == Some(Panel::Lyrics)),
+                    self.panel == Some(Panel::Lyrics),
                     t,
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(Panel::Lyrics, cx))),
@@ -196,17 +188,10 @@ impl Root {
     pub(super) fn transport_controls(&self, scale: f32, cx: &mut Context<Self>) -> Div {
         let t = &self.theme;
         let playing = self.is_playing();
-        let toggle_style = |on: bool| {
-            if on {
-                ButtonStyle::Tonal
-            } else {
-                ButtonStyle::Standard
-            }
-        };
-
         // 再生中は角丸四角、停止中は横長の丸へ変形する
-        let play_button = div()
-            .id("play")
+        let play_label = if playing { "一時停止" } else { "再生" };
+        let play_button = operable(div().id("play"), Role::Button, play_label)
+            .focus_visible(|s| s.border(px(3.)).border_color(t.on_primary))
             .flex()
             .flex_none()
             .items_center()
@@ -215,7 +200,7 @@ impl Root {
             .bg(t.primary)
             .cursor_pointer()
             .hover(|s| s.bg(t.primary.opacity(0.9)))
-            .tooltip(tip(if playing { "一時停止" } else { "再生" }, t))
+            .tooltip(tip(play_label, t))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx)))
             .child(if self.is_busy() {
                 loading_indicator("buffering", 32. * scale, t.on_primary).into_any_element()
@@ -242,7 +227,7 @@ impl Root {
             .justify_center()
             .gap_2()
             .child(
-                icon_button(
+                toggle_button(
                     "shuffle",
                     "shuffle",
                     if self.queue.shuffle {
@@ -251,7 +236,7 @@ impl Root {
                         "シャッフル: オフ"
                     },
                     40. * scale,
-                    toggle_style(self.queue.shuffle),
+                    self.queue.shuffle,
                     t,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -283,7 +268,7 @@ impl Root {
                 .on_click(cx.listener(|this, _, _, cx| this.next(cx))),
             )
             .child(
-                icon_button(
+                toggle_button(
                     "repeat",
                     if self.queue.repeat == Repeat::One {
                         "repeat_one"
@@ -296,7 +281,7 @@ impl Root {
                         Repeat::One => "リピート: 1曲",
                     },
                     40. * scale,
-                    toggle_style(self.queue.repeat != Repeat::Off),
+                    self.queue.repeat != Repeat::Off,
                     t,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {

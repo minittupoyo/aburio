@@ -79,7 +79,7 @@ impl EventEmitter<Submitted> for TextInput {}
 impl TextInput {
     pub fn new(placeholder: &'static str, cx: &mut Context<Self>) -> Self {
         Self {
-            focus_handle: cx.focus_handle(),
+            focus_handle: cx.focus_handle().tab_index(0).tab_stop(true),
             content: "".into(),
             placeholder: placeholder.into(),
             selected_range: 0..0,

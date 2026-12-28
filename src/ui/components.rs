@@ -4,10 +4,10 @@ use std::{f32::consts::TAU, sync::Arc, time::Duration};
 
 use gpui::{
     Animation, AnimationExt, AnyElement, AnyView, App, AppContext, Bounds, Context, Div, ElementId,
-    Font, FontFeatures, FontWeight, Hsla, Interactivity, LineCap, LineJoin, MouseButton, ObjectFit,
-    PathBuilder, PathStyle, Pixels, SharedString, SpringAnimation, Stateful, StrokeOptions,
-    StyleRefinement, Svg, Window, canvas, div, fill, font, img, point, prelude::*, px,
-    sampled_easing, size, svg,
+    FocusHandle, Font, FontFeatures, FontWeight, Global, Hsla, Interactivity, LineCap, LineJoin,
+    MouseButton, MouseDownEvent, ObjectFit, PathBuilder, PathStyle, Pixels, Role, SharedString,
+    SpringAnimation, Stateful, StrokeOptions, StyleRefinement, Svg, Toggled, Window, canvas, div,
+    fill, font, img, point, prelude::*, px, sampled_easing, size, svg,
 };
 
 use crate::{
@@ -25,9 +25,47 @@ pub fn icon(name: &str, size: f32, color: Hsla) -> Svg {
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum ButtonStyle {
+    Text,
     Standard,
     Tonal,
     Filled,
+}
+
+#[derive(Clone, Copy)]
+pub enum ButtonSize {
+    Small,
+    Medium,
+}
+
+/// 押せる範囲の最小の大きさ
+const MIN_TARGET: f32 = 48.;
+const FOCUS_RING: f32 = 3.;
+const FOCUS_RING_OFFSET: f32 = 2.;
+const PRESSABLE_GROUP: &str = "pressable";
+
+/// マウスで押したときにフォーカスを置く先
+pub struct DefaultFocus(pub FocusHandle);
+
+impl Global for DefaultFocus {}
+
+/// 押した部品にフォーカスを残すと、Spaceが再生の操作でなくなる
+fn keep_default_focus(_: &MouseDownEvent, window: &mut Window, cx: &mut App) {
+    if let Some(focus) = cx.try_global::<DefaultFocus>().map(|f| f.0.clone()) {
+        window.focus(&focus, cx);
+        window.prevent_default();
+    }
+}
+
+/// Tabで移動でき、読み上げに対応した要素にする
+pub fn operable(el: Stateful<Div>, role: Role, label: impl Into<SharedString>) -> Stateful<Div> {
+    el.tab_index(0)
+        .role(role)
+        .aria_label(label)
+        .on_any_mouse_down(keep_default_focus)
+}
+
+pub fn toggled(on: bool) -> Toggled {
+    if on { Toggled::True } else { Toggled::False }
 }
 
 /// 押下中は角丸がなめらかに縮む(shape morph)
@@ -35,17 +73,56 @@ pub enum ButtonStyle {
 pub struct Pressable {
     id: ElementId,
     base: Stateful<Div>,
+    /// 押せる範囲より小さく見せる場合の、見た目の部分
+    visual: Option<Div>,
     radius: f32,
     pressed_radius: f32,
+    ring: Hsla,
+    ring_inset: f32,
 }
 
-pub fn pressable(id: impl Into<ElementId>, radius: f32, pressed_radius: f32) -> Pressable {
+pub fn pressable(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    radius: f32,
+    pressed_radius: f32,
+    t: &Theme,
+) -> Pressable {
     let id = id.into();
     Pressable {
-        base: div().id(id.clone()),
+        base: operable(div().id(id.clone()), Role::Button, label)
+            .relative()
+            .group(PRESSABLE_GROUP),
         id,
+        visual: None,
         radius,
         pressed_radius,
+        ring: t.secondary,
+        ring_inset: -(FOCUS_RING + FOCUS_RING_OFFSET),
+    }
+}
+
+impl Pressable {
+    /// 端が切れる場所では、フォーカスの枠を内側に描く
+    pub fn inner_ring(mut self) -> Self {
+        self.ring_inset = 0.;
+        self
+    }
+
+    /// 高さ`height`の見た目のまま、押せる範囲を広げる。縦の配置には影響しない
+    fn with_visual(mut self, visual: Div, height: f32) -> Self {
+        let target = height.max(MIN_TARGET);
+        self.base = self
+            .base
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .h(px(target))
+            .min_w(px(MIN_TARGET))
+            .my(px((height - target) / 2.));
+        self.visual = Some(visual);
+        self
     }
 }
 
@@ -73,6 +150,13 @@ impl RenderOnce for Pressable {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| false);
         let pressed = *state.read(cx);
+        let focus = window
+            .use_keyed_state((self.id.clone(), "focus"), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone()
+            .tab_index(0)
+            .tab_stop(true);
+        let focused = focus.is_focused(window) && window.last_input_was_keyboard();
         let set = move |value: bool| {
             let state = state.clone();
             move |cx: &mut App| {
@@ -85,16 +169,45 @@ impl RenderOnce for Pressable {
             }
         };
         let (down, up, up_out) = (set(true), set(false), set(false));
-        let (from, to) = (self.radius, self.pressed_radius);
-        self.base
+        let (inset, ring) = (px(self.ring_inset), self.ring);
+        let ring_radius = px(self.radius - self.ring_inset);
+        let ring = focused.then(|| {
+            div()
+                .absolute()
+                .top(inset)
+                .bottom(inset)
+                .left(inset)
+                .right(inset)
+                .rounded(ring_radius)
+                .border(px(FOCUS_RING))
+                .border_color(ring)
+        });
+        let shape = SpringAnimation::new(theme::press()).to(if pressed {
+            self.pressed_radius
+        } else {
+            self.radius
+        });
+        let id = (self.id, "press");
+        let base = self
+            .base
+            .track_focus(&focus)
             .on_mouse_down(MouseButton::Left, move |_, _, cx| down(cx))
             .on_mouse_up(MouseButton::Left, move |_, _, cx| up(cx))
-            .on_mouse_up_out(MouseButton::Left, move |_, _, cx| up_out(cx))
-            .with_spring(
-                (self.id, "press"),
-                SpringAnimation::new(theme::press()).to(if pressed { 1. } else { 0. }),
-                move |el, v: f32| el.rounded(px(from + (to - from) * v)),
-            )
+            .on_mouse_up_out(MouseButton::Left, move |_, _, cx| up_out(cx));
+        match self.visual {
+            Some(visual) => base
+                .child(
+                    visual
+                        .relative()
+                        .children(ring)
+                        .with_spring(id, shape, |el, v: f32| el.rounded(px(v))),
+                )
+                .into_any_element(),
+            None => base
+                .children(ring)
+                .with_spring(id, shape, |el, v: f32| el.rounded(px(v)))
+                .into_any_element(),
+        }
     }
 }
 
@@ -149,54 +262,103 @@ pub fn icon_button(
     style: ButtonStyle,
     t: &Theme,
 ) -> Pressable {
-    let (bg, fg) = match style {
-        ButtonStyle::Standard => (gpui::transparent_black(), t.on_surface_variant),
-        ButtonStyle::Tonal => (t.secondary_container, t.on_secondary_container),
-        ButtonStyle::Filled => (t.primary, t.on_primary),
-    };
-    let hover = if style == ButtonStyle::Standard {
-        t.on_surface.opacity(0.08)
+    shaped_icon_button(id, name, label, size, size / 2., style, t)
+}
+
+/// オンの間は背景を付け、丸から角丸四角に変形する
+pub fn toggle_button(
+    id: impl Into<ElementId>,
+    name: &str,
+    label: &'static str,
+    size: f32,
+    on: bool,
+    t: &Theme,
+) -> Pressable {
+    let (radius, style) = if on {
+        (size * 0.3, ButtonStyle::Tonal)
     } else {
-        bg.opacity(0.88)
+        (size / 2., ButtonStyle::Standard)
     };
-    pressable(id, size / 2., size / 4.)
+    shaped_icon_button(id, name, label, size, radius, style, t).aria_toggled(toggled(on))
+}
+
+fn shaped_icon_button(
+    id: impl Into<ElementId>,
+    name: &str,
+    label: &'static str,
+    size: f32,
+    radius: f32,
+    style: ButtonStyle,
+    t: &Theme,
+) -> Pressable {
+    let (bg, fg, hover) = button_colors(style, t);
+    let icon_size = if size < 40. {
+        20.
+    } else {
+        (size * 0.43).max(24.)
+    };
+    let visual = div()
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
         .size(px(size))
         .bg(bg)
+        .group_hover(PRESSABLE_GROUP, move |s| s.bg(hover))
+        .child(icon(name, icon_size, fg));
+    pressable(id, label, radius, (size * 0.2).max(8.), t)
+        .with_visual(visual, size)
         .cursor_pointer()
-        .hover(move |s| s.bg(hover))
         .tooltip(tip(label, t))
-        .child(icon(name, size * 0.55, fg))
 }
 
-pub fn button(
+/// 背景、文字、ホバー中の背景
+fn button_colors(style: ButtonStyle, t: &Theme) -> (Hsla, Hsla, Hsla) {
+    let clear = gpui::transparent_black();
+    match style {
+        ButtonStyle::Text => (clear, t.primary, t.primary.opacity(0.08)),
+        ButtonStyle::Standard => (clear, t.on_surface_variant, t.on_surface.opacity(0.08)),
+        ButtonStyle::Tonal => (
+            t.secondary_container,
+            t.on_secondary_container,
+            t.secondary_container.opacity(0.88),
+        ),
+        ButtonStyle::Filled => (t.primary, t.on_primary, t.primary.opacity(0.88)),
+    }
+}
+
+/// `Medium`は画面の主な操作に使う
+pub fn button<'a>(
     id: impl Into<ElementId>,
-    icon_name: &str,
+    icon_name: impl Into<Option<&'a str>>,
     label: impl Into<SharedString>,
+    size: ButtonSize,
     style: ButtonStyle,
     t: &Theme,
 ) -> Pressable {
-    let (bg, fg) = match style {
-        ButtonStyle::Filled => (t.primary, t.on_primary),
-        _ => (t.secondary_container, t.on_secondary_container),
+    let (bg, fg, hover) = button_colors(style, t);
+    let label = label.into();
+    let (height, padding, icon_size, text_size, pressed_radius) = match size {
+        ButtonSize::Small => (40., 16., 20., 14., 8.),
+        ButtonSize::Medium => (56., 24., 24., 16., 12.),
     };
-    pressable(id, 28., 16.)
+    let visual = div()
         .flex()
         .flex_none()
         .items_center()
         .gap_2()
-        .h(px(56.))
-        .px_6()
+        .h(px(height))
+        .px(px(padding))
         .bg(bg)
         .text_color(fg)
+        .text_size(px(text_size))
         .font_weight(FontWeight::BOLD)
+        .group_hover(PRESSABLE_GROUP, move |s| s.bg(hover))
+        .children(icon_name.into().map(|name| icon(name, icon_size, fg)))
+        .child(label.clone());
+    pressable(id, label, height / 2., pressed_radius, t)
+        .with_visual(visual, height)
         .cursor_pointer()
-        .hover(move |s| s.bg(bg.opacity(0.88)))
-        .child(icon(icon_name, 24., fg))
-        .child(label.into())
 }
 
 /// 下からせり上がりながら現れる。`id`が変わるたびに再生される
