@@ -1,10 +1,10 @@
 //! ナビゲーションレール、各ページ、サイドパネル
 
-use std::time::Instant;
+use std::{ops::Range, time::Instant};
 
 use gpui::{
-    AnimationExt, AnyElement, Context, Div, Focusable, FontWeight, MouseButton, SharedString,
-    SpringAnimation, Stateful, canvas, div, prelude::*, px, rgb,
+    AnimationExt, AnyElement, Context, Div, Focusable, FontWeight, MouseButton, Pixels,
+    SharedString, SpringAnimation, Stateful, canvas, div, prelude::*, px, rgb,
 };
 
 use super::{
@@ -21,6 +21,16 @@ use crate::{
 };
 
 pub(super) const CARD_SIZE: f32 = 160.;
+const CARD_GAP: f32 = 8.;
+/// 余白を含むカード1枚分の横幅
+const CARD_STEP: f32 = CARD_SIZE + 16. + CARD_GAP;
+
+/// `scrolled`だけ横に送った幅`width`の棚で描画するカード。前後に1枚ずつ余分を持つ
+fn visible_cards(scrolled: Pixels, width: Pixels, count: usize) -> Range<usize> {
+    let at = |x: Pixels| (f32::from(x).max(0.) / CARD_STEP) as usize;
+    let start = at(scrolled).saturating_sub(1).min(count);
+    start..(at(scrolled + width) + 2).min(count)
+}
 
 /// 3行に収まらなそうか。全角は半角2文字分で数える
 fn is_long(text: &str) -> bool {
@@ -924,6 +934,12 @@ impl Root {
             .on_click(cx.listener(move |this, _, _, cx| this.scroll_shelf(&title, direction, cx)))
         };
         let title = shelf.title.clone();
+        // 画面内のカードだけを描画し、残りは余白にする
+        let count = shelf.cards.len();
+        let visible = visible_cards(-handle.offset().x, self.viewport_width, count);
+        let spacer = |cards: usize| {
+            (cards > 0).then(|| div().flex_none().w(px(cards as f32 * CARD_STEP - CARD_GAP)))
+        };
         div()
             .flex()
             .flex_col()
@@ -948,7 +964,7 @@ impl Root {
                 div()
                     .id(SharedString::from(format!("shelf-{}", shelf.title)))
                     .flex()
-                    .gap_2()
+                    .gap(px(CARD_GAP))
                     .overflow_x_scroll()
                     // 縦のホイール操作はページのスクロールに渡す
                     .restrict_scroll_to_axis()
@@ -959,7 +975,13 @@ impl Root {
                             shelf.target = None;
                         }
                     }))
-                    .children(shelf.cards.iter().map(|card| self.card(card, cx))),
+                    .children(spacer(visible.start))
+                    .children(
+                        shelf.cards[visible.clone()]
+                            .iter()
+                            .map(|card| self.card(card, cx)),
+                    )
+                    .children(spacer(count - visible.end)),
             )
     }
 
@@ -1343,6 +1365,18 @@ impl Root {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn renders_only_cards_in_view() {
+        use super::*;
+        assert_eq!(visible_cards(px(0.), px(1000.), 1000), 0..7);
+        assert_eq!(
+            visible_cards(px(CARD_STEP * 100.), px(1000.), 1000),
+            99..107
+        );
+        assert_eq!(visible_cards(px(CARD_STEP * 100.), px(1000.), 3), 3..3);
+    }
+
     use super::is_long;
 
     #[test]

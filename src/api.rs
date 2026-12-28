@@ -5,7 +5,7 @@ use futures::future::join_all;
 use rustypipe::{
     client::{RustyPipe, RustyPipeQuery},
     model::{AlbumItem, AlbumType, ArtistId, ArtistItem, MusicPlaylistItem, Thumbnail, TrackItem},
-    param::{Country, Language},
+    param::{AlbumOrder, Country, Language},
 };
 
 use crate::{
@@ -36,6 +36,8 @@ pub struct Collection {
     /// アーティストの全曲プレイリストのID
     pub all_songs: Option<String>,
     pub shelves: Vec<Shelf>,
+    /// 全アルバムを未取得の場合のアーティストID
+    pub more_albums: Option<String>,
 }
 
 impl Collection {
@@ -169,6 +171,19 @@ fn full_shelf(title: &str, cards: impl IntoIterator<Item = Card>) -> Option<Shel
         title: title.into(),
         cards,
     })
+}
+
+const ALBUMS: &str = "アルバム";
+const SINGLES: &str = "シングルとEP";
+
+fn album_shelves(albums: Vec<AlbumItem>) -> [Option<Shelf>; 2] {
+    let (albums, singles): (Vec<_>, Vec<_>) = albums
+        .into_iter()
+        .partition(|a| a.album_type == AlbumType::Album);
+    [
+        full_shelf(ALBUMS, albums.into_iter().map(album_card)),
+        full_shelf(SINGLES, singles.into_iter().map(album_card)),
+    ]
 }
 
 impl Api {
@@ -369,6 +384,7 @@ impl Api {
                         tracks: list,
                         queue: Vec::new(),
                         all_songs: None,
+                        more_albums: None,
                         shelves: shelf("他のバージョン", a.variants.into_iter().map(album_card))
                             .into_iter()
                             .collect(),
@@ -387,18 +403,17 @@ impl Api {
                         tracks: tracks(p.tracks.items),
                         queue: Vec::new(),
                         all_songs: None,
+                        more_albums: None,
                         shelves: Vec::new(),
                     }
                 }
                 CardKind::Artist => {
-                    let a = q.music_artist(id, true).await?;
-                    let (albums, singles): (Vec<_>, Vec<_>) = a
-                        .albums
-                        .into_iter()
-                        .partition(|a| a.album_type == AlbumType::Album);
+                    // 全アルバムの取得は遅いので、後から`artist_albums`で取得する
+                    let a = q.music_artist(id, false).await?;
+                    let [albums, singles] = album_shelves(a.albums);
                     let shelves = [
-                        full_shelf("アルバム", albums.into_iter().map(album_card)),
-                        full_shelf("シングルとEP", singles.into_iter().map(album_card)),
+                        albums,
+                        singles,
                         shelf("プレイリスト", a.playlists.into_iter().map(playlist_card)),
                         shelf(
                             "似ているアーティスト",
@@ -443,14 +458,42 @@ impl Api {
                         tracks: top,
                         queue,
                         all_songs,
+                        more_albums: Some(a.id),
                         shelves: shelves.into_iter().flatten().collect(),
                     }
                 }
             };
-            if complete {
+            // アーティストは全アルバムの取得後にキャッシュする
+            if complete && collection.more_albums.is_none() {
                 self.cache.collections.insert(key, collection.clone());
             }
             Ok(collection)
+        })
+        .await
+    }
+
+    /// アルバムの棚を全件に差し替える。`id`はキャッシュのキー
+    pub async fn artist_albums(self, id: String, mut artist: Collection) -> Result<Collection> {
+        net::run(async move {
+            let Some(artist_id) = artist.more_albums.take() else {
+                return Ok(artist);
+            };
+            let order = Some(AlbumOrder::Recency);
+            let albums = self
+                .q()
+                .music_artist_albums(&artist_id, None, order)
+                .await?;
+            let albums = album_shelves(albums);
+            artist
+                .shelves
+                .retain(|s| s.title != ALBUMS && s.title != SINGLES);
+            artist.shelves.splice(0..0, albums.into_iter().flatten());
+            // 全曲の取得に失敗した結果はキャッシュしない
+            if artist.all_songs.is_none() || !artist.queue.is_empty() {
+                let key = (CardKind::Artist, id);
+                self.cache.collections.insert(key, artist.clone());
+            }
+            Ok(artist)
         })
         .await
     }

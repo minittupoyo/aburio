@@ -160,6 +160,8 @@ pub struct Root {
     pub resolving: bool,
     pub muted: bool,
     pub phase: f32,
+    /// 棚で描画する範囲の計算に使う
+    viewport_width: Pixels,
     pub message: Option<String>,
     pub message_visible: bool,
     pub progress_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -266,6 +268,7 @@ impl Root {
             resolving: false,
             muted: false,
             phase: 0.,
+            viewport_width: window.viewport_size().width,
             message: None,
             message_visible: false,
             progress_bounds: Default::default(),
@@ -360,10 +363,29 @@ impl Root {
                     Content::Search(results)
                 }),
                 Route::Genre(id, _) => api.genre(id).await.map(Content::Genre),
-                Route::Collection(kind, id) => api
-                    .collection(kind, id)
-                    .await
-                    .map(|c| collection_content(c, hide_videos)),
+                Route::Collection(kind, key) => {
+                    match api.clone().collection(kind, key.clone()).await {
+                        Ok(c) => {
+                            let pending = c.more_albums.is_some().then(|| c.clone());
+                            if let Some(pending) = pending {
+                                // 取得できた分を先に表示する
+                                let content = collection_content(c, hide_videos);
+                                let _ =
+                                    this.update(cx, |this, cx| this.set_content(id, content, cx));
+                                match api.artist_albums(key, pending).await {
+                                    Ok(full) => Ok(collection_content(full, hide_videos)),
+                                    Err(e) => {
+                                        eprintln!("アルバムをすべて取得できません: {e:#}");
+                                        return;
+                                    }
+                                }
+                            } else {
+                                Ok(collection_content(c, hide_videos))
+                            }
+                        }
+                        Err(e) => Err(e),
+                    }
+                }
                 Route::ArtistSongs(id, name) => {
                     api.collection(CardKind::Playlist, id).await.map(|mut c| {
                         c.title = format!("{name}の曲");
@@ -373,15 +395,17 @@ impl Root {
                 Route::Library | Route::Playlist(_) | Route::Settings => unreachable!(),
             };
             let content = content.unwrap_or_else(|e| Content::Error(format!("{e:#}")));
-            let _ = this.update(cx, |this, cx| {
-                if let Some(page) = this.pages.iter_mut().find(|p| p.id == id) {
-                    page.content = content;
-                    cx.notify();
-                }
-            });
+            let _ = this.update(cx, |this, cx| this.set_content(id, content, cx));
         })
         .detach();
         cx.notify();
+    }
+
+    fn set_content(&mut self, id: u64, content: Content, cx: &mut Context<Self>) {
+        if let Some(page) = self.pages.iter_mut().find(|p| p.id == id) {
+            page.content = content;
+            cx.notify();
+        }
     }
 
     pub fn notify_message(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
@@ -924,6 +948,7 @@ impl Root {
 
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.viewport_width = window.viewport_size().width;
         self.follow_lyrics(window);
         self.follow_shelves(window);
         if let Some(page) = self.pages.last() {
