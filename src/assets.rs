@@ -51,6 +51,7 @@ icons!(
     "chevron_right",
     "album",
     "person",
+    "link",
     "settings",
     "settings-fill",
 );

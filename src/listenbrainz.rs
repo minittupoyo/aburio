@@ -60,7 +60,7 @@ fn payload(track: &Track, duration: f64, listened_at: Option<u64>) -> Value {
         "submission_client": CLIENT,
         "submission_client_version": VERSION,
         "music_service": "music.youtube.com",
-        "origin_url": format!("https://music.youtube.com/watch?v={}", track.id),
+        "origin_url": track.url(),
     });
     if duration > 0. {
         info["duration_ms"] = json!((duration * 1000.).round() as u64);

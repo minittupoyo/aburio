@@ -290,6 +290,11 @@ impl Root {
                     }),
                     _ => None,
                 };
+                let url = match &page.route {
+                    Route::Collection(kind, id) => Some(kind.url(id)),
+                    Route::ArtistSongs(id, _) => Some(CardKind::Playlist.url(id)),
+                    _ => None,
+                };
                 let header = div()
                     .flex()
                     .gap_6()
@@ -331,6 +336,23 @@ impl Root {
                                     })
                                     .when_some(artist, |el, artist| {
                                         el.child(self.favorite_button(artist, cx))
+                                    })
+                                    .when_some(url, |el, url| {
+                                        el.child(
+                                            icon_button(
+                                                "copy-url",
+                                                "link",
+                                                "URLをコピー",
+                                                56.,
+                                                ButtonStyle::Tonal,
+                                                t,
+                                            )
+                                            .on_click(
+                                                cx.listener(move |this, _, _, cx| {
+                                                    this.copy_url(url.clone(), cx)
+                                                }),
+                                            ),
+                                        )
                                     }),
                             ),
                     );
@@ -1187,6 +1209,10 @@ impl Root {
         .cursor_pointer()
         .hover(|s| s.bg(t.surface_container_high))
         .on_click(cx.listener(move |this, _, _, cx| this.navigate(route.clone(), cx)))
+        .on_mouse_down(
+            MouseButton::Right,
+            self.card_menu(card.kind.url(&card.id), cx),
+        )
         .child(artwork(&card.thumb, CARD_SIZE, radius, t))
         .child(
             div().flex().pt_1().child(

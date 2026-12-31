@@ -26,6 +26,10 @@ impl Track {
         let names: Vec<_> = self.artists.iter().map(|a| a.name.as_str()).collect();
         names.join("、")
     }
+
+    pub fn url(&self) -> String {
+        format!("https://music.youtube.com/watch?v={}", self.id)
+    }
 }
 
 /// 再生できる曲と、その中で`index`の曲以降にあたる位置
@@ -72,6 +76,17 @@ pub struct Genre {
     pub id: String,
     pub name: String,
     pub color: u32,
+}
+
+impl CardKind {
+    pub fn url(self, id: &str) -> String {
+        let path = match self {
+            CardKind::Album => "browse/",
+            CardKind::Playlist => "playlist?list=",
+            CardKind::Artist => "channel/",
+        };
+        format!("https://music.youtube.com/{path}{id}")
+    }
 }
 
 /// Googleのサムネイルは指定サイズのURLに書き換える

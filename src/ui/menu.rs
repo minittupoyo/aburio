@@ -1,8 +1,8 @@
-//! 曲の右クリックメニュー
+//! 右クリックメニュー
 
 use gpui::{
-    AnyElement, ClickEvent, Context, MouseButton, MouseDownEvent, Pixels, Point, Role,
-    SharedString, Window, anchored, div, prelude::*, px,
+    AnyElement, ClickEvent, ClipboardItem, Context, MouseButton, MouseDownEvent, Pixels, Point,
+    Role, SharedString, Window, anchored, div, prelude::*, px,
 };
 
 use super::{Root, Route, components::*, playlist::Dialog};
@@ -22,7 +22,7 @@ pub(super) enum Origin {
 
 #[derive(Clone)]
 pub(super) struct ContextMenu {
-    track: Track,
+    track: Option<Track>,
     items: Vec<(&'static str, SharedString, Action)>,
     position: Point<Pixels>,
 }
@@ -33,10 +33,15 @@ enum Action {
     Enqueue,
     AddToPlaylist,
     ToggleLike,
+    CopyUrl(String),
     Open(Route),
     RemoveFromPlaylist(u64, usize),
     RemoveFromQueue(usize),
     RemoveFromHistory,
+}
+
+fn copy_url_item(url: String) -> (&'static str, SharedString, Action) {
+    ("link", "URLをコピー".into(), Action::CopyUrl(url))
 }
 
 impl Root {
@@ -51,8 +56,27 @@ impl Root {
         cx.listener(move |this, event: &MouseDownEvent, window, cx| {
             cx.stop_propagation();
             keep_default_focus(event, window, cx);
-            this.open_menu(track.clone(), origin, event.position, window, cx);
+            this.open_track_menu(track.clone(), origin, event.position, window, cx);
         })
+    }
+
+    /// アルバムなどのカードを右クリックした時のハンドラ
+    pub(super) fn card_menu(
+        &self,
+        url: String,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&MouseDownEvent, &mut Window, &mut gpui::App) + 'static {
+        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+            cx.stop_propagation();
+            keep_default_focus(event, window, cx);
+            let items = vec![copy_url_item(url.clone())];
+            this.open_menu(None, items, event.position, window, cx);
+        })
+    }
+
+    pub(super) fn copy_url(&mut self, url: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(url));
+        self.notify_message("URLをコピーしました", cx);
     }
 
     /// 曲の行にある、メニューを開くボタン
@@ -74,7 +98,7 @@ impl Root {
         )
         .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
             cx.stop_propagation();
-            this.open_menu(track.clone(), origin, event.position(), window, cx);
+            this.open_track_menu(track.clone(), origin, event.position(), window, cx);
             if matches!(event, ClickEvent::Keyboard(_)) {
                 // 表示されてから先頭の項目を選ぶ
                 cx.on_next_frame(window, |_, window, cx| {
@@ -87,7 +111,7 @@ impl Root {
         }))
     }
 
-    fn open_menu(
+    fn open_track_menu(
         &mut self,
         track: Track,
         origin: Origin,
@@ -95,8 +119,19 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.enter_overlay(window, cx);
         let items = self.menu_items(&track, origin);
+        self.open_menu(Some(track), items, position, window, cx);
+    }
+
+    fn open_menu(
+        &mut self,
+        track: Option<Track>,
+        items: Vec<(&'static str, SharedString, Action)>,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.enter_overlay(window, cx);
         self.menu = Some(ContextMenu {
             track,
             items,
@@ -135,6 +170,7 @@ impl Root {
             } else {
                 ("favorite", "お気に入りに追加".into(), Action::ToggleLike)
             },
+            copy_url_item(track.url()),
         ];
 
         if let Some(id) = track.album.as_ref().and_then(|a| a.id.clone()) {
@@ -189,6 +225,13 @@ impl Root {
             return;
         };
         self.leave_overlay(window, cx);
+        cx.notify();
+        if let Action::CopyUrl(url) = action {
+            return self.copy_url(url, cx);
+        }
+        let Some(track) = track else {
+            return;
+        };
         match action {
             Action::PlayNext => self.enqueue(track, cx),
             Action::Enqueue => self.append_to_queue(track, cx),
@@ -196,6 +239,7 @@ impl Root {
                 self.open_dialog(Dialog::Add(Box::new(track)), window, cx);
             }
             Action::ToggleLike => self.library.toggle_like(&track),
+            Action::CopyUrl(_) => unreachable!(),
             Action::Open(route) => self.navigate(route, cx),
             Action::RemoveFromHistory => self.remove_from_history(&track.id, cx),
             // 開いている間に並びが変わっていたら何もしない
@@ -220,7 +264,6 @@ impl Root {
                 }
             }
         }
-        cx.notify();
     }
 
     pub(super) fn render_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
