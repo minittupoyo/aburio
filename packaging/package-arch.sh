@@ -1,10 +1,10 @@
 #!/bin/sh
 # tar.gzのあるディレクトリに、Arch Linuxのパッケージとリポジトリのデータベースを作る
-# 使い方: package-arch.sh <バージョン> <ディレクトリ>
+# 使い方: package-arch.sh <バージョン> <ディレクトリ> [PKGBUILD]
 set -eu
 version=$1
 assets=$(cd "$2" && pwd)
-pkgbuild=$(cd "$(dirname "$0")" && pwd)/aur/PKGBUILD
+pkgbuild=$(realpath "${3:-$(dirname "$0")/aur/PKGBUILD}")
 
 # makepkgはrootで実行できない
 if [ "$(id -u)" = 0 ]; then

@@ -63,6 +63,12 @@ type App struct {
 	muted   *ui.Signal[bool]
 	schemes *ui.Signal[Schemes]
 
+	updater *updater
+	update  *ui.Signal[updateState]
+	quit    func(restart bool)
+	// 画面ができた後に1回だけ行うこと
+	started func()
+
 	player       *audio.Player
 	seeking      bool
 	ticked       float64
@@ -106,6 +112,10 @@ func newApp() *App {
 		now:          ui.NewSignal(false),
 		nowTab:       ui.NewSignal(panelQueue),
 		muted:        ui.NewSignal(false),
+		updater:      &updater{current: version},
+		update:       ui.NewSignal(updateState{}),
+		quit:         quitApp,
+		started:      func() {},
 		schemes:      ui.NewSignal(defaultSchemes()),
 
 		cancelTrack: func() {},

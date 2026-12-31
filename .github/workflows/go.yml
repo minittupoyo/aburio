@@ -1,0 +1,98 @@
+name: go
+
+on:
+  push:
+    branches: ['**']
+    paths: &paths
+      - 'go/**'
+      - 'assets/**'
+      - 'packaging/**'
+      - '.github/workflows/go.yml'
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: go-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+    working-directory: go
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - run: go vet .
+      - run: go test .
+
+  package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends nsis
+      - run: go tool mygo build -skip-installer -platform windows/amd64,linux/amd64,linux/arm64
+      - run: ./packaging/package.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: aburio-go-packages
+          path: dist/*
+          if-no-files-found: error
+
+  package-macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - run: go tool mygo build -skip-dmg -platform darwin/arm64
+      - run: ./packaging/package-macos.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: aburio-go-macos
+          path: dist/*
+          if-no-files-found: error
+
+  # release.ymlが署名して公開するファイル一式
+  assets:
+    needs: [test, package, package-macos]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: aburio-go-*
+          path: dist
+          merge-multiple: true
+      - name: Package for Arch Linux
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -v "$GITHUB_WORKSPACE/dist:/assets" \
+            archlinux:base-devel /src/packaging/package-arch.sh "$(jq -r .version mygo.json)" /assets /src/go/packaging/PKGBUILD
+      - run: sha256sum -- * > ../SHA256SUMS && mv ../SHA256SUMS . && ls -l
+        working-directory: dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-assets
+          path: dist/*
+          if-no-files-found: error

@@ -81,6 +81,18 @@ func (v *view) settingsPage(p *Page) {
 			settingRow{title: "yt-dlpとDeno", note: "曲を再生できない場合は、更新を確認してください",
 				control: button("更新を確認", icRepeat, v.updateTools)},
 		)
+		if v.updater.kind != installManaged {
+			v.settingsSection("アップデート",
+				settingRow{title: "起動時に更新を確認", note: "新しいバージョンがあれば知らせます",
+					key: "check_updates", on: func(st Settings) bool { return st.CheckUpdates }},
+				settingRow{title: "aburio", live: func(Settings) string { return v.updateNote() }, control: func() {
+					ui.DynamicOn(v.updateLabel, func(label string) {
+						v.pill(label, icRepeat, false, 40, v.updateButton).Disabled(func() bool { return v.update.Get().busy() }).
+							Style(s.Disabled(s.Opacity(0.38)))
+					})
+				}},
+			)
+		}
 		ui.Text("aburio "+version).Style(bodySmall, s.Padding(32, 0, 0, 0),
 			s.TextColor(v.col(func(c Scheme) s.Color { return c.OnSurfaceVariant })))
 	})

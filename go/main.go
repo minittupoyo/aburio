@@ -26,6 +26,13 @@ func main() {
 		}
 		a.applyAppearance()
 		a.pages.Set([]*Page{newPage(Route{Kind: KindHome})})
+		a.updater = newUpdater()
+		a.started = func() {
+			go a.updater.cleanUp()
+			if a.settings().CheckUpdates {
+				a.checkUpdate(false)
+			}
+		}
 		mygo.NowPlaying.OnCommand(a.onMedia)
 		mygo.NewWindow(mygo.WindowOptions{
 			Title: "aburio", Width: 1280, Height: 820, MinWidth: 960, MinHeight: 640,

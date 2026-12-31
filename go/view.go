@@ -121,6 +121,7 @@ func (a *App) view() {
 
 	// 最初のページは、画面ができてから取得する
 	c.Post(func() {
+		a.started()
 		if p := a.pages.Peek()[0]; p.data.Peek() == nil {
 			a.load(p)
 		}

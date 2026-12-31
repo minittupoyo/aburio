@@ -7,8 +7,6 @@ import (
 	"github.com/egoist/mygo"
 )
 
-const version = "0.2.4-go"
-
 // Settings の項目名はRust版と同じ。扱わない項目はLibrary.Settingsに残る
 type Settings struct {
 	Appearance    string `json:"appearance"`
@@ -21,6 +19,7 @@ type Settings struct {
 	HideVideos    bool   `json:"hide_videos"`
 	ImageCacheMB  int    `json:"image_cache_mb"`
 	Scrobble      bool   `json:"scrobble"`
+	CheckUpdates  bool   `json:"check_updates"`
 	// 空ならスクロブルしない
 	Token string `json:"listenbrainz_token"`
 	// 空なら公式サーバー
@@ -29,7 +28,7 @@ type Settings struct {
 
 func (l *Library) settings() Settings {
 	st := Settings{
-		Appearance: "System", Radio: true, History: true, ArtworkColor: true, LRCLIB: true, ImageCacheMB: 96, Scrobble: true,
+		Appearance: "System", Radio: true, History: true, ArtworkColor: true, LRCLIB: true, ImageCacheMB: 96, Scrobble: true, CheckUpdates: true,
 	}
 	if len(l.Settings) > 0 {
 		if err := json.Unmarshal(l.Settings, &st); err != nil {

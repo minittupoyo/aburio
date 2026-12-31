@@ -1,0 +1,34 @@
+{
+  "name": "aburio",
+  "slug": "aburio",
+  "identifier": "io.github.minittupoyo.aburio",
+  "version": "0.3.0",
+  "copyright": "GPL-3.0-only",
+  "publisher": "minittupoyo",
+  "license": "GPL-3.0-only",
+  "icon": "../assets/app/aburio.png",
+  "out": "build",
+  "resources": [
+    "../LICENSE",
+    "../THIRD_PARTY.md",
+    "../assets/LICENSE-material-symbols",
+    "../assets/fonts/LICENSE-GoogleSansFlex",
+    "../assets/fonts/LICENSE-NotoSansJP"
+  ],
+  "macos": {
+    "icon": "../assets/app/aburio.icns",
+    "infoPlist": {
+      "CFBundleDevelopmentRegion": "ja",
+      "LSApplicationCategoryType": "public.app-category.music"
+    }
+  },
+  "windows": { "icon": "../assets/app/aburio.ico" },
+  "linux": {
+    "maintainer": "minittupoyo <minittupoyo@users.noreply.github.com>",
+    "comment": "YouTube Music client",
+    "categories": ["AudioVideo", "Audio", "Player"],
+    "webview": false,
+    "command": "aburio",
+    "formats": ["deb", "rpm"]
+  }
+}

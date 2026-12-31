@@ -26,6 +26,10 @@ func (localOnly) RoundTrip(r *http.Request) (*http.Response, error) {
 func TestMain(m *testing.M) {
 	if os.Getenv("ABURIO_ONLINE") == "" && os.Getenv("ABURIO_SHOT") == "" {
 		httpClient.Transport = localOnly{}
+		toolsClient.Transport = localOnly{}
+		// 利用者のyt-dlpとDenoに触れない
+		os.Setenv("ABURIO_YTDLP", "yt-dlp")
+		os.Setenv("ABURIO_DENO", "deno")
 	}
 	os.Exit(m.Run())
 }

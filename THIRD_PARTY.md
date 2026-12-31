@@ -14,7 +14,7 @@
 
 ## ビルド時に取得するもの
 
-依存するcrateは`Cargo.lock`を参照。[rustypipe](https://codeberg.org/ThetaDev/rustypipe)がGPL-3.0のため、本アプリもGPL-3.0で配布する。
+依存するcrateは`Cargo.lock`、Go版(`go/`)のモジュールは`go/go.mod`を参照。[rustypipe](https://codeberg.org/ThetaDev/rustypipe)がGPL-3.0のため、本アプリもGPL-3.0で配布する。
 
 ## 実行時に取得するもの
 
