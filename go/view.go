@@ -84,6 +84,7 @@ type view struct {
 	clipboard func(string)
 	memo      *ui.Memo[Settings]
 	scheme    func() Scheme
+	size      ui.Reader[ui.Size]
 }
 
 // col は配色に追従する色
@@ -101,7 +102,7 @@ func (a *App) view() {
 	if a.notice != "" {
 		c.After(0, func() { a.toast(a.notice) })
 	}
-	v := &view{App: a, clipboard: c.WriteClipboard, scheme: func() Scheme {
+	v := &view{App: a, clipboard: c.WriteClipboard, size: c.Size(), scheme: func() Scheme {
 		if c.Theme().Dark {
 			return a.schemes.Get().Dark
 		}
@@ -130,6 +131,7 @@ func (a *App) view() {
 	c.After(200*time.Millisecond, tick)
 	saves := 0
 	ui.Watch(a.volume.Get, func(now, before float64) {
+		a.muted.Set(false)
 		a.applyVolume()
 		if now == before {
 			return
@@ -150,14 +152,23 @@ func (a *App) view() {
 	})
 
 	var search ui.Element
+	focusSearch := func() {
+		if a.now.Peek() {
+			a.now.Set(false)
+			// 検索欄が表示されてから選択する
+			ui.AfterFrame(func() { search.Focus() })
+			return
+		}
+		search.Focus()
+	}
 	ui.Shortcut(0, ui.KeySpace, a.togglePlay)
 	ui.Shortcut(0, ui.KeyLeft, func() { a.seek(a.pos.Peek() - 5) })
 	ui.Shortcut(0, ui.KeyRight, func() { a.seek(a.pos.Peek() + 5) })
 	ui.Shortcut(ui.Cmd, ui.KeyLeft, a.previous)
 	ui.Shortcut(ui.Cmd, ui.KeyRight, a.next)
 	ui.Shortcut(0, ui.KeyEscape, a.back)
-	ui.Shortcut(ui.Cmd, ui.KeyF, func() { search.Focus() })
-	ui.Shortcut(0, ui.KeySlash, func() { search.Focus() })
+	ui.Shortcut(ui.Cmd, ui.KeyF, focusSearch)
+	ui.Shortcut(0, ui.KeySlash, focusSearch)
 
 	ui.Column().Style(fill, s.Font(fontFamily), bodyMedium,
 		s.Background(v.col(func(c Scheme) s.Color { return c.Surface })),
@@ -165,11 +176,15 @@ func (a *App) view() {
 	).Children(func() {
 		search = v.titlebar(c)
 		ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Padding(0, 8, 0, 0), s.Align(s.Stretch)).Children(func() {
-			v.rail()
-			v.page()
-			ui.Show(func() bool { return v.panel.Get() != panelClosed }, v.sidePanel)
+			ui.Show(v.now, v.nowPlaying, func() {
+				v.rail()
+				v.page()
+				ui.Show(func() bool { return v.panel.Get() != panelClosed }, func() {
+					v.sidePanel(v.panel, func() float32 { return 340 })
+				})
+			})
 		})
-		v.playerBar()
+		ui.Show(v.now, func() { ui.Box().Style(s.Height(8)) }, v.playerBar)
 	})
 	v.dialogs()
 }
@@ -177,7 +192,8 @@ func (a *App) view() {
 func (v *view) titlebar(c *ui.Context) (input ui.Element) {
 	bar := c.TitleBar()
 	ui.Row().DragWindow().Style(s.Height(72), s.NoShrink(true), s.Align(s.Center), s.Gap(8), s.Padding(0, 24)).Children(func() {
-		v.iconButton("戻る", icBack, 48, v.back).Disabled(func() bool { return len(v.pages.Get()) < 2 })
+		v.iconButton("戻る", icBack, 48, v.back).Disabled(func() bool { return len(v.pages.Get()) < 2 }).Hidden(v.now)
+		v.iconButton("再生中画面を閉じる", icClose, 48, v.back).Hidden(func() bool { return !v.now.Get() })
 		ui.Row().Style(s.Height(56), s.Grow(1), s.MaxWidth(640), s.Radius(28), s.Padding(0, 20), s.Gap(16), s.Align(s.Center),
 			s.Background(v.col(func(c Scheme) s.Color { return c.ContainerHigh })), fade,
 		).Children(func() {
@@ -186,7 +202,8 @@ func (v *view) titlebar(c *ui.Context) (input ui.Element) {
 				OnSubmit(v.search).Label("検索").
 				Style(s.Grow(1), s.BorderWidth(0), s.Padding(0), s.Background(s.Transparent), bodyLarge,
 					s.Focused(s.BorderWidth(0)))
-		})
+		}).Hidden(v.now)
+		ui.Box().Style(s.Grow(1)).Hidden(func() bool { return !v.now.Get() })
 		ui.Box().Style(s.Width(func() float32 { return bar.Get().Right }), s.NoShrink(true))
 	})
 	return input
@@ -356,18 +373,32 @@ func (v *view) link(to Link, kind Kind) {
 
 // artwork は画像を読み込んで表示する。読み込み中と失敗時は音符を出す
 func (v *view) artwork(url func() string, size, radius float32) {
+	v.cover(url, func() float32 { return size }, radius, int(size)*2, s.Of())
+}
+
+// cover のpxは取得する画像の大きさ。大きさが変わっても取得し直さない
+func (v *view) cover(url func() string, size func() float32, radius float32, px int, extra s.Attr) {
+	half := func() float32 { return size() / 2 }
 	ui.Box().Style(s.Width(size), s.Height(size), s.NoShrink(true), s.Radius(radius), s.Overflow(s.Clip),
-		s.Align(s.Center), s.Justify(s.Center),
+		s.Align(s.Center), s.Justify(s.Center), extra,
 		s.Background(v.col(func(c Scheme) s.Color { return c.SecondaryContainer })),
 	).Children(func() {
 		placeholder := func() {
-			ui.Icon(icArtwork).Style(s.Width(size/2), s.Height(size/2),
+			ui.Icon(icArtwork).Style(s.Width(half), s.Height(half),
 				s.TextColor(v.col(func(c Scheme) s.Color { return c.OnSecondaryContainer })))
 		}
+		// 大きい画像を読み込む間は、下部のプレイヤーの画像を引き伸ばす
+		preview := func() {
+			if b := images.get(resizeThumb(ui.Untrack(url), barArtwork*2)); b != nil {
+				ui.Image(b).Fit(ui.Cover).Style(fill)
+				return
+			}
+			placeholder()
+		}
 		ui.Errored(func(error, func()) { placeholder() }, func() {
-			ui.Loading(placeholder, func() {
+			ui.Loading(preview, func() {
 				img := ui.NewAsync(url, func(ctx context.Context, u string) (ui.ImageSource, error) {
-					return loadImage(ctx, resizeThumb(u, int(size)*2), int(size)*3)
+					return loadImage(ctx, resizeThumb(u, px), px*3/2)
 				})
 				ui.Image(img).Fit(ui.Cover).Style(fill)
 			})
@@ -375,22 +406,22 @@ func (v *view) artwork(url func() string, size, radius float32) {
 	})
 }
 
-func (v *view) sidePanel() {
-	ui.Column().Style(s.Width(340), s.Margin(0, 0, 0, 8), s.NoShrink(true), s.Radius(28), s.Padding(12), s.Gap(12), s.Overflow(s.Clip),
+func (v *view) sidePanel(tab *ui.Signal[int], width func() float32) {
+	ui.Column().Style(s.Width(width), s.Margin(0, 0, 0, 8), s.NoShrink(true), s.Radius(28), s.Padding(12), s.Gap(12), s.Overflow(s.Clip),
 		s.Background(v.col(func(c Scheme) s.Color { return c.Container })), fade,
 	).Children(func() {
 		ui.Row().Style(s.Gap(2), s.NoShrink(true)).Children(func() {
-			v.tab("キュー", panelQueue)
-			v.tab("歌詞", panelLyrics)
+			v.tab("キュー", tab, panelQueue)
+			v.tab("歌詞", tab, panelLyrics)
 		})
-		ui.Show(func() bool { return v.panel.Get() == panelQueue }, func() {
+		ui.Show(func() bool { return tab.Get() == panelQueue }, func() {
 			v.queueList()
 		}, v.lyricsView)
 	})
 }
 
-func (v *view) tab(label string, id int) {
-	v.segment(label, func() bool { return v.panel.Get() == id }, func() { v.panel.Set(id) }).Style(s.Grow(1), s.Basis(0))
+func (v *view) tab(label string, tab *ui.Signal[int], id int) {
+	v.segment(label, func() bool { return tab.Get() == id }, func() { tab.Set(id) }).Style(s.Grow(1), s.Basis(0))
 }
 
 // segment は選ぶと丸くなる、つながったボタンの1つ
@@ -468,7 +499,9 @@ func (v *view) playerBar() {
 	).Children(func() {
 		ui.Row().Style(s.Width(300), s.NoShrink(true), s.Gap(12), s.Align(s.Center)).Children(func() {
 			ui.Show(func() bool { return v.current().ID != "" }, func() {
-				v.artwork(func() string { return v.current().Thumb }, 64, 16)
+				ui.ButtonBase().Label("再生中画面を開く").Tooltip("再生中画面を開く").OnClick(v.openNow).Style(s.NoShrink(true), s.Radius(16)).Children(func() {
+					v.cover(func() string { return v.current().Thumb }, func() float32 { return barArtwork }, 16, barArtwork*2, coverFlight)
+				})
 				ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
 					// 曲名からアルバムに移動する
 					ui.DynamicOn(func() string { return v.current().ID }, func(string) {
@@ -483,25 +516,7 @@ func (v *view) playerBar() {
 			})
 		})
 		ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(4), s.Align(s.Center)).Children(func() {
-			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-				v.toggle(func() string {
-					if v.shuffle.Get() {
-						return "シャッフル: オン"
-					}
-					return "シャッフル: オフ"
-				}, func() *ui.SVG { return icShuffle }, v.shuffle.Get, 40, v.toggleShuffle)
-				v.tonalButton("前の曲", icPrev, v.previous)
-				v.playButton()
-				v.tonalButton("次の曲", icNext, v.next)
-				v.toggle(func() string {
-					return [...]string{"リピート: オフ", "リピート: すべて", "リピート: 1曲"}[v.repeat.Get()]
-				}, func() *ui.SVG {
-					if v.repeat.Get() == RepeatOne {
-						return icRepeat1
-					}
-					return icRepeat
-				}, func() bool { return v.repeat.Get() != RepeatOff }, 40, v.cycleRepeat)
-			})
+			v.transport(1)
 			ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center), bodySmall, s.FontFeatures("tnum"),
 				s.TextColor(v.col(func(c Scheme) s.Color { return c.OnSurfaceVariant }))).Children(func() {
 				ui.Text(func() string { return formatTime(int(v.pos.Get())) })
@@ -510,36 +525,71 @@ func (v *view) playerBar() {
 			})
 		})
 		ui.Row().Style(s.Width(300), s.NoShrink(true), s.Gap(8), s.Justify(s.End), s.Align(s.Center)).Children(func() {
-			ui.Icon(func() *ui.SVG {
-				if v.volume.Get() == 0 {
-					return icVolOff
-				}
-				return icVolume
-			}).Style(s.Width(24), s.Height(24))
-			v.volumeSlider()
+			v.muteButton()
+			v.volumeSlider(s.Width(120))
 			v.panelButton("キュー", icQueue, panelQueue)
 			v.panelButton("歌詞", icLyrics, panelLyrics)
 		})
 	})
 }
 
-func (v *view) tonalButton(label string, svg *ui.SVG, click func()) ui.Element {
-	return ui.ButtonBase().Label(label).Tooltip(label).OnClick(click).Style(s.Width(48), s.Height(48), s.Radius(24), s.Justify(s.Center),
+// transport のkは大きさの倍率
+func (v *view) transport(k float32) {
+	ui.Row().Style(s.Gap(8*k), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
+		v.toggle(func() string {
+			if v.shuffle.Get() {
+				return "シャッフル: オン"
+			}
+			return "シャッフル: オフ"
+		}, func() *ui.SVG { return icShuffle }, v.shuffle.Get, 40*k, v.toggleShuffle)
+		v.tonalButton("前の曲", icPrev, 48*k, v.previous)
+		v.playButton(k)
+		v.tonalButton("次の曲", icNext, 48*k, v.next)
+		v.toggle(func() string {
+			return [...]string{"リピート: オフ", "リピート: すべて", "リピート: 1曲"}[v.repeat.Get()]
+		}, func() *ui.SVG {
+			if v.repeat.Get() == RepeatOne {
+				return icRepeat1
+			}
+			return icRepeat
+		}, func() bool { return v.repeat.Get() != RepeatOff }, 40*k, v.cycleRepeat)
+	})
+}
+
+func (v *view) muteButton() {
+	v.toggle(func() string {
+		if v.muted.Get() {
+			return "ミュート解除"
+		}
+		return "ミュート"
+	}, func() *ui.SVG {
+		if v.muted.Get() || v.volume.Get() == 0 {
+			return icVolOff
+		}
+		return icVolume
+	}, func() bool { return false }, 40, func() {
+		v.muted.Set(!v.muted.Peek())
+		v.applyVolume()
+	})
+}
+
+func (v *view) tonalButton(label string, svg *ui.SVG, size float32, click func()) ui.Element {
+	return ui.ButtonBase().Label(label).Tooltip(label).OnClick(click).Style(s.Width(size), s.Height(size), s.Radius(size/2), s.Justify(s.Center),
 		s.Background(v.col(func(c Scheme) s.Color { return c.SecondaryContainer })),
 		s.TextColor(v.col(func(c Scheme) s.Color { return c.OnSecondaryContainer })),
-		s.Hover(s.Opacity(0.9)), s.Pressed(s.Radius(12)),
+		s.Hover(s.Opacity(0.9)), s.Pressed(s.Radius(size/4)),
 		ui.Animate(&ui.Transition{Colors: true, Radius: true, Animation: springFast}),
-	).Children(func() { ui.Icon(svg).Style(s.Width(24), s.Height(24)) })
+	).Children(func() { ui.Icon(svg).Style(s.Width(max(24, size/2)), s.Height(max(24, size/2))) })
 }
 
 // playButton は再生中は角丸四角、停止中は丸に変形する
-func (v *view) playButton() {
+func (v *view) playButton(k float32) {
 	size := func(on, off float32) func() float32 {
 		return func() float32 {
 			if v.playing.Get() {
-				return on
+				return on * k
 			}
-			return off
+			return off * k
 		}
 	}
 	label := func() string {
@@ -549,18 +599,18 @@ func (v *view) playButton() {
 		return "再生"
 	}
 	ui.ButtonBase().Label(label).Tooltip(label).OnClick(v.togglePlay).Style(
-		s.Width(size(88, 72)), s.Height(56), s.Radius(size(16, 28)), s.Justify(s.Center),
+		s.Width(size(88, 72)), s.Height(56*k), s.Radius(size(16, 28)), s.Justify(s.Center),
 		s.Background(v.col(func(c Scheme) s.Color { return c.Primary })),
 		s.TextColor(v.col(func(c Scheme) s.Color { return c.OnPrimary })), s.Hover(s.Opacity(0.9)),
 		ui.Animate(&ui.Transition{Colors: true, Radius: true, Width: true, Animation: springFast}),
 	).Children(func() {
-		ui.Show(v.loading, func() { ui.Spinner().Style(s.Width(28), s.Height(28)) }, func() {
+		ui.Show(v.loading, func() { ui.Spinner().Style(s.Width(28*k), s.Height(28*k)) }, func() {
 			ui.Icon(func() *ui.SVG {
 				if v.playing.Get() {
 					return icPause
 				}
 				return icPlay
-			}).Style(s.Width(32), s.Height(32))
+			}).Style(s.Width(32*k), s.Height(32*k))
 		})
 	})
 }
@@ -593,7 +643,7 @@ func (v *view) toggle(label func() string, svg func() *ui.SVG, on func() bool, s
 			}
 			return s.Transparent
 		}), s.Hover(s.Opacity(0.75)), fade,
-	).Children(func() { ui.Icon(svg).Style(s.Width(24), s.Height(24)) })
+	).Children(func() { ui.Icon(svg).Style(s.Width(size*0.6), s.Height(size*0.6)) })
 }
 
 func (v *view) likeButton(t Track) {
@@ -684,12 +734,16 @@ func (v *view) seekBar() {
 	ui.Effect(func() { v.pos.Get(); v.dur.Get(); v.scheme(); amp.Get(); bar.Repaint() })
 }
 
-func (v *view) volumeSlider() {
+func (v *view) volumeSlider(width s.Attr) {
 	bar := ui.SliderBase(v.volume, 0, 1).Label("音量")
-	bar.Style(s.Width(120), s.Height(48), s.Cursor(s.CursorPointer)).Draw(func(p *ui.Painter, r ui.Rect) {
+	bar.Style(width, s.Height(48), s.Cursor(s.CursorPointer)).Draw(func(p *ui.Painter, r ui.Rect) {
 		c := ui.Untrack(v.scheme)
 		y, x0, w := r.Y+r.H/2, r.X+2, r.W-4
-		handle := x0 + w*float32(v.volume.Peek())
+		level := float32(v.volume.Peek())
+		if v.muted.Peek() {
+			level = 0
+		}
+		handle := x0 + w*level
 		if end := handle - 2 - handleGap; end-x0 >= 2 {
 			p.FillRadii(ui.Rect{X: x0, Y: y - 8, W: end - x0, H: 16}, [4]float32{8, 2, 2, 8}, c.Primary)
 		}
@@ -698,5 +752,5 @@ func (v *view) volumeSlider() {
 		}
 		p.Fill(ui.Rect{X: handle - 2, Y: y - 22, W: 4, H: 44}, c.Primary, 2)
 	})
-	ui.Effect(func() { v.volume.Get(); v.scheme(); bar.Repaint() })
+	ui.Effect(func() { v.volume.Get(); v.muted.Get(); v.scheme(); bar.Repaint() })
 }

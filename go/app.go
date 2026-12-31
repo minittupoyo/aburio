@@ -55,8 +55,12 @@ type App struct {
 	lyrics      *ui.Signal[[]Line]
 	lyricsState *ui.Signal[string]
 	// 時刻のない歌詞
-	plain   *ui.Signal[string]
-	panel   *ui.Signal[int]
+	plain *ui.Signal[string]
+	panel *ui.Signal[int]
+	// 再生中画面を開いているかと、そのタブ
+	now     *ui.Signal[bool]
+	nowTab  *ui.Signal[int]
+	muted   *ui.Signal[bool]
 	schemes *ui.Signal[Schemes]
 
 	player       *audio.Player
@@ -99,6 +103,9 @@ func newApp() *App {
 		trackCtx:     context.Background(),
 		cancelLyrics: func() {},
 		panel:        ui.NewSignal(panelQueue),
+		now:          ui.NewSignal(false),
+		nowTab:       ui.NewSignal(panelQueue),
+		muted:        ui.NewSignal(false),
 		schemes:      ui.NewSignal(defaultSchemes()),
 
 		cancelTrack: func() {},
@@ -491,6 +498,9 @@ func (a *App) seek(secs float64) {
 func (a *App) applyVolume() {
 	if a.player != nil {
 		v := a.volume.Peek()
+		if a.muted.Peek() {
+			v = 0
+		}
 		a.player.SetVolume(v * v * v)
 	}
 }

@@ -68,6 +68,7 @@ func (a *App) top() *Page {
 
 // showRoot は履歴を消して移動する
 func (a *App) showRoot(r Route) {
+	a.now.Set(false)
 	if pages := a.pages.Peek(); len(pages) == 1 && pages[0].route == r {
 		return
 	}
@@ -88,6 +89,7 @@ func (a *App) search() {
 }
 
 func (a *App) open(r Route) {
+	a.now.Set(false)
 	pages := a.pages.Peek()
 	if last := pages[len(pages)-1]; last.route == r && last.err.Peek() == "" {
 		return
@@ -102,6 +104,10 @@ func (a *App) open(r Route) {
 }
 
 func (a *App) back() {
+	if a.now.Peek() {
+		a.now.Set(false)
+		return
+	}
 	if pages := a.pages.Peek(); len(pages) > 1 {
 		a.pages.Set(slices.Clone(pages[:len(pages)-1]))
 	}
@@ -531,7 +537,7 @@ func (v *view) header(p *Page, c *Collection) {
 				if c.Kind == KindArtist {
 					v.favoriteButton(Artist{c.ID, c.Title, c.Thumb})
 				}
-				v.tonalButton("URLをコピー", icLink, func() { v.copyURL(c.Kind.url(c.ID)) }).Style(s.Width(56), s.Height(56), s.Radius(28))
+				v.tonalButton("URLをコピー", icLink, 56, func() { v.copyURL(c.Kind.url(c.ID)) })
 			})
 		})
 	})
