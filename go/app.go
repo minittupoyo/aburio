@@ -21,6 +21,7 @@ import (
 const (
 	panelQueue = iota
 	panelLyrics
+	panelClosed
 )
 
 // App の状態はメインスレッドだけで読み書きする

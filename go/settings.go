@@ -11,15 +11,16 @@ const version = "0.2.4-go"
 
 // Settings の項目名はRust版と同じ。扱わない項目はLibrary.Settingsに残る
 type Settings struct {
-	Appearance   string `json:"appearance"`
-	ReduceMotion bool   `json:"reduce_motion"`
-	Radio        bool   `json:"radio"`
-	History      bool   `json:"history"`
-	ArtworkColor bool   `json:"artwork_color"`
-	LRCLIB       bool   `json:"lrclib"`
-	HideVideos   bool   `json:"hide_videos"`
-	ImageCacheMB int    `json:"image_cache_mb"`
-	Scrobble     bool   `json:"scrobble"`
+	Appearance    string `json:"appearance"`
+	ReduceMotion  bool   `json:"reduce_motion"`
+	Radio         bool   `json:"radio"`
+	History       bool   `json:"history"`
+	ArtworkColor  bool   `json:"artwork_color"`
+	LRCLIB        bool   `json:"lrclib"`
+	ReshuffleHome bool   `json:"reshuffle_home"`
+	HideVideos    bool   `json:"hide_videos"`
+	ImageCacheMB  int    `json:"image_cache_mb"`
+	Scrobble      bool   `json:"scrobble"`
 	// 空ならスクロブルしない
 	Token string `json:"listenbrainz_token"`
 	// 空なら公式サーバー
@@ -68,7 +69,10 @@ func (a *App) setSetting(key string, value any) {
 	switch key {
 	case "appearance":
 		a.applyAppearance()
-	case "radio", "hide_videos":
+	case "hide_videos":
+		a.cache.drop(Route{Kind: KindHome})
+		a.extendQueue()
+	case "radio":
 		a.extendQueue()
 	case "artwork_color":
 		if !st.ArtworkColor {

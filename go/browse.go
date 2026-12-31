@@ -23,6 +23,9 @@ const (
 	KindLibrary
 	KindLocal
 	KindSettings
+	KindHome
+	KindExplore
+	KindGenre
 )
 
 // Card はアルバム、プレイリスト、アーティストへの入口
@@ -53,6 +56,9 @@ type Collection struct {
 	// アーティストの全曲プレイリストのID
 	AllSongs string
 	Shelves  []Shelf
+	Genres   []Genre
+	// 一部の取得に失敗したので、次の表示で取り直す
+	partial bool
 }
 
 func (c *Collection) playable() []Track {
@@ -72,6 +78,7 @@ const (
 	discography    = "MPAD"
 	newestFirst    = "ggMIegYQARoCAQI%3D"
 	collectionTTL  = 10 * time.Minute
+	homeTTL        = 30 * time.Minute
 	collectionsMax = 20
 )
 
@@ -529,10 +536,23 @@ type pageCache struct {
 func (p *pageCache) get(r Route) *Collection {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if c, ok := p.pages[r]; ok && time.Since(c.at) < collectionTTL {
+	if c, ok := p.pages[r]; ok && time.Since(c.at) < r.ttl() {
 		return c.Collection
 	}
 	return nil
+}
+
+func (r Route) ttl() time.Duration {
+	if r.Kind == KindHome || r.Kind == KindExplore || r.Kind == KindGenre {
+		return homeTTL
+	}
+	return collectionTTL
+}
+
+func (p *pageCache) drop(r Route) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.pages, r)
 }
 
 func (p *pageCache) clear() {

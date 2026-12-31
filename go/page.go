@@ -18,7 +18,7 @@ const (
 	cardSize = 160
 )
 
-// Route のNameは、アーティストの全曲を開くときのアーティスト名
+// Route のNameは、アーティストの全曲ではアーティスト名、ジャンルではその名前
 type Route struct {
 	Kind     Kind
 	ID, Name string
@@ -112,12 +112,21 @@ func (a *App) load(p *Page) {
 		return
 	}
 	p.err.Set("")
+	st := a.settings()
+	if p.route.Kind == KindHome && st.ReshuffleHome {
+		a.cache.drop(p.route)
+	}
 	if c := a.cache.get(p.route); c != nil {
 		p.data.Set(c)
 		return
 	}
+	fetch := func(ctx context.Context) (*Collection, error) { return fetchPage(ctx, p.route) }
+	if p.route.Kind == KindHome {
+		seeds := quickSeedTracks(a.lib.Peek(), st.HideVideos)
+		fetch = func(ctx context.Context) (*Collection, error) { return fetchHome(ctx, seeds, st.HideVideos) }
+	}
 	go func() {
-		c, err := fetchPage(context.Background(), p.route)
+		c, err := fetch(context.Background())
 		if err != nil {
 			a.post(func() { p.err.Set("読み込めません: " + err.Error()) })
 			return
@@ -131,7 +140,9 @@ func (a *App) load(p *Page) {
 			}
 			a.post(func() { p.data.Set(c) })
 		}
-		a.cache.put(p.route, c)
+		if !c.partial {
+			a.cache.put(p.route, c)
+		}
 	}()
 }
 
@@ -141,6 +152,10 @@ func fetchPage(ctx context.Context, r Route) (*Collection, error) {
 		return fetchAlbum(ctx, r.ID)
 	case KindArtist:
 		return fetchArtist(ctx, r.ID)
+	case KindExplore:
+		return fetchExplore(ctx)
+	case KindGenre:
+		return fetchGenre(ctx, r.ID, r.Name)
 	case KindPlaylist:
 		c, err := fetchPlaylist(ctx, r.ID, maxTracks)
 		if err == nil && r.Name != "" {
@@ -165,6 +180,7 @@ type pageRow struct {
 	Section section
 	Note    string
 	Grid    []Card
+	Genres  []Genre
 	Local   *Playlist
 }
 
@@ -233,21 +249,39 @@ func localRows(p *Playlist) []pageRow {
 	return rows
 }
 
-func pageRows(c *Collection) []pageRow {
+func pageRows(c *Collection, hideVideos bool) []pageRow {
 	var rows []pageRow
-	if c.Kind == KindSearch {
+	title := func(text string) { rows = append(rows, pageRow{Key: "title", Title: text}) }
+	switch c.Kind {
+	case KindSearch:
 		if len(c.Tracks) > 0 {
-			rows = append(rows, pageRow{Key: "title", Title: "曲"})
+			title("曲")
 		}
-	} else {
+	case KindHome:
+		if len(c.Tracks) > 0 {
+			title("クイックピック")
+		}
+	case KindExplore:
+		title("ムードとジャンル")
+		rows = append(rows, pageRow{Key: "genres", Genres: c.Genres})
+	case KindGenre:
+		title(c.Title)
+	default:
 		rows = append(rows, pageRow{Key: "header", Header: c})
+		if c.Kind == KindPlaylist && len(c.Tracks) == 0 && hideVideos {
+			rows = append(rows, pageRow{Key: "empty", Note: "動画を非表示にしているため、表示できる曲がありません"})
+		}
 	}
 	rows = append(rows, trackRows("track:", c.Tracks)...)
 	if c.AllSongs != "" {
 		rows = append(rows, pageRow{Key: "all", AllSongs: c.AllSongs, Title: c.Title})
 	}
+	// ジャンルには同じ見出しの棚がありうる
+	seen := map[string]int{}
 	for i := range c.Shelves {
-		rows = append(rows, pageRow{Key: "shelf:" + c.Shelves[i].Title, Shelf: &c.Shelves[i]})
+		name := c.Shelves[i].Title
+		rows = append(rows, pageRow{Key: fmt.Sprintf("shelf:%s#%d", name, seen[name]), Shelf: &c.Shelves[i]})
+		seen[name]++
 	}
 	return rows
 }
@@ -288,7 +322,8 @@ func (v *view) pageList(p *Page) {
 			return localRows(v.lib.Get().playlist(p.route.playlistID()))
 		}
 		if c := p.data.Get(); c != nil {
-			return pageRows(c.visible(v.memo.Get().HideVideos))
+			hide := v.memo.Get().HideVideos
+			return pageRows(c.visible(hide), hide)
 		}
 		return nil
 	}, func(a, b []pageRow) bool { return false })
@@ -306,7 +341,7 @@ func (v *view) pageList(p *Page) {
 					})
 				})
 			case r.Shelf != nil:
-				v.shelf(p, r.Shelf)
+				v.shelf(p.shelfScroll(r.Key), r.Shelf)
 			case r.Local != nil:
 				v.localHeader(r.Local)
 			case r.Grid != nil:
@@ -315,6 +350,8 @@ func (v *view) pageList(p *Page) {
 						v.card(card)
 					}
 				})
+			case r.Genres != nil:
+				v.genres(r.Genres)
 			case r.Note != "":
 				ui.Text(r.Note).Style(s.TextColor(v.col(func(c Scheme) s.Color { return c.OnSurfaceVariant })))
 			default:
@@ -346,6 +383,22 @@ func (c *Collection) visible(hideVideos bool) *Collection {
 	shown := *c
 	shown.Tracks, shown.Queue = withoutVideos(c.Tracks), withoutVideos(c.Queue)
 	return &shown
+}
+
+func (v *view) genres(genres []Genre) {
+	ui.Row().Style(s.Wrap(true), s.Gap(8)).Children(func() {
+		for _, g := range genres {
+			ui.ButtonBase().Label(g.Name).OnClick(func() { v.open(Route{KindGenre, g.ID, g.Name}) }).Style(
+				s.Height(40), s.Padding(0, 16), s.Gap(8), s.Radius(20), s.Align(s.Center),
+				s.Background(v.col(func(c Scheme) s.Color { return c.ContainerHigh })),
+				s.Hover(s.Opacity(0.85)), s.Pressed(s.Radius(8)),
+				ui.Animate(&ui.Transition{Colors: true, Radius: true, Animation: springFast}),
+			).Children(func() {
+				ui.Box().Style(s.Width(12), s.Height(12), s.Radius(4), s.Background(s.RGB(uint8(g.Color>>16), uint8(g.Color>>8), uint8(g.Color))))
+				ui.Text(g.Name).Style(s.NoWrap(true))
+			})
+		}
+	})
 }
 
 func (v *view) sectionTitle(r pageRow) {
@@ -429,13 +482,13 @@ func (v *view) pageTrack(p *Page, r pageRow) {
 	})
 }
 
-// playFrom は一覧の曲を順に再生する。検索結果とライブラリの曲は1曲だけ再生し、関連曲を続ける
+// playFrom は一覧の曲を順に再生する。検索結果、ホーム、ライブラリの曲は1曲だけ再生し、関連曲を続ける
 func (v *view) playFrom(p *Page, r pageRow) {
 	t := *r.Track
 	switch {
 	case t.Unavailable:
 		v.toast(unavailable)
-	case p.route.Kind == KindSearch || p.route.Kind == KindLibrary:
+	case p.route.Kind == KindSearch || p.route.Kind == KindLibrary || p.route.Kind == KindHome:
 		v.playTracks([]Track{t}, 0)
 	case p.route.Kind == KindLocal:
 		v.playTracks(v.lib.Peek().playlist(p.route.playlistID()).Tracks, r.Index)
@@ -534,8 +587,7 @@ func (v *view) pill(label string, svg *ui.SVG, filled bool, height float32, clic
 	})
 }
 
-func (v *view) shelf(p *Page, shelf *Shelf) {
-	scroll := p.shelfScroll(shelf.Title)
+func (v *view) shelf(scroll *ui.ScrollState, shelf *Shelf) {
 	ui.Column().Style(s.Padding(32, 0, 0, 0), s.Gap(12)).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
 			ui.Text(shelf.Title).Style(headline, s.Grow(1))

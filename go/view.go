@@ -36,33 +36,31 @@ func icon(name string) *ui.SVG {
 }
 
 var (
-	icBack     = icon("arrow_back")
-	icLeft     = icon("chevron_left")
-	icRight    = icon("chevron_right")
-	icShuffle  = icon("shuffle")
-	icLink     = icon("link")
-	icSearch   = icon("search")
-	icSettings = icon("settings")
-	icLibrary  = icon("library_music")
-	icAdd      = icon("add")
-	icAddTo    = icon("playlist_add")
-	icEdit     = icon("edit")
-	icDelete   = icon("delete")
-	icClose    = icon("close")
-	icMore     = icon("more_vert")
-	icLike     = icon("favorite")
-	icLiked    = icon("favorite-fill")
-	icRepeat   = icon("repeat")
-	icRepeat1  = icon("repeat_one")
-	icPlay     = icon("play_arrow-fill")
-	icPause    = icon("pause-fill")
-	icNext     = icon("skip_next-fill")
-	icPrev     = icon("skip_previous-fill")
-	icQueue    = icon("queue_music")
-	icLyrics   = icon("lyrics")
-	icVolume   = icon("volume_up")
-	icVolOff   = icon("volume_off")
-	icArtwork  = icon("music_note")
+	icBack    = icon("arrow_back")
+	icLeft    = icon("chevron_left")
+	icRight   = icon("chevron_right")
+	icShuffle = icon("shuffle")
+	icLink    = icon("link")
+	icSearch  = icon("search")
+	icAdd     = icon("add")
+	icAddTo   = icon("playlist_add")
+	icEdit    = icon("edit")
+	icDelete  = icon("delete")
+	icClose   = icon("close")
+	icMore    = icon("more_vert")
+	icLike    = icon("favorite")
+	icLiked   = icon("favorite-fill")
+	icRepeat  = icon("repeat")
+	icRepeat1 = icon("repeat_one")
+	icPlay    = icon("play_arrow-fill")
+	icPause   = icon("pause-fill")
+	icNext    = icon("skip_next-fill")
+	icPrev    = icon("skip_previous-fill")
+	icQueue   = icon("queue_music")
+	icLyrics  = icon("lyrics")
+	icVolume  = icon("volume_up")
+	icVolOff  = icon("volume_off")
+	icArtwork = icon("music_note")
 )
 
 func text(size, line float32, weight int) s.Attr {
@@ -120,6 +118,13 @@ func (a *App) view() {
 	})
 	ui.Watch(func() int { return v.memo.Get().ImageCacheMB }, func(mb, _ int) { images.setLimit(mb << 20) })
 
+	// 最初のページは、画面ができてから取得する
+	c.Post(func() {
+		if p := a.pages.Peek()[0]; p.data.Peek() == nil {
+			a.load(p)
+		}
+	})
+
 	var tick func()
 	tick = func() { a.tick(); c.After(200*time.Millisecond, tick) }
 	c.After(200*time.Millisecond, tick)
@@ -159,9 +164,10 @@ func (a *App) view() {
 		s.TextColor(v.col(func(c Scheme) s.Color { return c.OnSurface })), fade,
 	).Children(func() {
 		search = v.titlebar(c)
-		ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Gap(8), s.Padding(0, 8), s.Align(s.Stretch)).Children(func() {
+		ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Padding(0, 8, 0, 0), s.Align(s.Stretch)).Children(func() {
+			v.rail()
 			v.page()
-			v.sidePanel()
+			ui.Show(func() bool { return v.panel.Get() != panelClosed }, v.sidePanel)
 		})
 		v.playerBar()
 	})
@@ -172,10 +178,6 @@ func (v *view) titlebar(c *ui.Context) (input ui.Element) {
 	bar := c.TitleBar()
 	ui.Row().DragWindow().Style(s.Height(72), s.NoShrink(true), s.Align(s.Center), s.Gap(8), s.Padding(0, 24)).Children(func() {
 		v.iconButton("戻る", icBack, 48, v.back).Disabled(func() bool { return len(v.pages.Get()) < 2 })
-		v.toggle(fixed("ライブラリ"), func() *ui.SVG { return icLibrary }, func() bool { return v.top().route.Kind == KindLibrary }, 48,
-			func() { v.showRoot(Route{Kind: KindLibrary}) })
-		v.toggle(fixed("設定"), func() *ui.SVG { return icSettings }, func() bool { return v.top().route.Kind == KindSettings }, 48,
-			func() { v.showRoot(Route{Kind: KindSettings}) })
 		ui.Row().Style(s.Height(56), s.Grow(1), s.MaxWidth(640), s.Radius(28), s.Padding(0, 20), s.Gap(16), s.Align(s.Center),
 			s.Background(v.col(func(c Scheme) s.Color { return c.ContainerHigh })), fade,
 		).Children(func() {
@@ -188,6 +190,55 @@ func (v *view) titlebar(c *ui.Context) (input ui.Element) {
 		ui.Box().Style(s.Width(func() float32 { return bar.Get().Right }), s.NoShrink(true))
 	})
 	return input
+}
+
+var destinations = []struct {
+	label    string
+	kind     Kind
+	icon, on *ui.SVG
+}{
+	{"ホーム", KindHome, icon("home"), icon("home-fill")},
+	{"探索", KindExplore, icon("explore"), icon("explore-fill")},
+	{"ライブラリ", KindLibrary, icon("library_music"), icon("library_music-fill")},
+	{"設定", KindSettings, icon("settings"), icon("settings-fill")},
+}
+
+// rail は左端の行き先。選択中は最初に開いたページで決まる
+func (v *view) rail() {
+	ui.Column().Label("ナビゲーション").Style(s.Width(96), s.NoShrink(true), s.Gap(4), s.Padding(8, 0)).Children(func() {
+		for _, d := range destinations {
+			if d.kind == KindSettings {
+				ui.Box().Style(s.Grow(1))
+			}
+			on := func() bool { return v.pages.Get()[0].route.Kind == d.kind }
+			pick := func(yes, no func(Scheme) s.Color) func() s.Color {
+				return func() s.Color {
+					if on() {
+						return yes(v.scheme())
+					}
+					return no(v.scheme())
+				}
+			}
+			muted := func(c Scheme) s.Color { return c.OnSurfaceVariant }
+			ui.ButtonBase().Label(d.label).Checked(on).OnClick(func() { v.showRoot(Route{Kind: d.kind}) }).Style(
+				s.Direction(s.Vertical), s.Align(s.Center), s.Width(s.Fill), s.Gap(4), s.Padding(4, 0), s.Radius(16),
+				s.Hover(s.Opacity(0.75)),
+			).Children(func() {
+				ui.Row().Style(s.Width(56), s.Height(32), s.Radius(16), s.Align(s.Center), s.Justify(s.Center), fade,
+					s.Background(pick(func(c Scheme) s.Color { return c.SecondaryContainer }, func(Scheme) s.Color { return s.Transparent })),
+					s.TextColor(pick(func(c Scheme) s.Color { return c.OnSecondaryContainer }, muted)),
+				).Children(func() {
+					ui.Icon(func() *ui.SVG {
+						if on() {
+							return d.on
+						}
+						return d.icon
+					}).Style(s.Width(24), s.Height(24))
+				})
+				ui.Text(d.label).Style(text(12, 16, 500), s.TextColor(pick(func(c Scheme) s.Color { return c.OnSurface }, muted)))
+			})
+		}
+	})
 }
 
 func (v *view) message(msg func() string) {
@@ -325,7 +376,7 @@ func (v *view) artwork(url func() string, size, radius float32) {
 }
 
 func (v *view) sidePanel() {
-	ui.Column().Style(s.Width(340), s.NoShrink(true), s.Radius(28), s.Padding(12), s.Gap(12), s.Overflow(s.Clip),
+	ui.Column().Style(s.Width(340), s.Margin(0, 0, 0, 8), s.NoShrink(true), s.Radius(28), s.Padding(12), s.Gap(12), s.Overflow(s.Clip),
 		s.Background(v.col(func(c Scheme) s.Color { return c.Container })), fade,
 	).Children(func() {
 		ui.Row().Style(s.Gap(2), s.NoShrink(true)).Children(func() {
@@ -515,7 +566,13 @@ func (v *view) playButton() {
 }
 
 func (v *view) panelButton(label string, svg *ui.SVG, id int) {
-	v.toggle(fixed(label), func() *ui.SVG { return svg }, func() bool { return v.panel.Get() == id }, 40, func() { v.panel.Set(id) })
+	v.toggle(fixed(label), func() *ui.SVG { return svg }, func() bool { return v.panel.Get() == id }, 40, func() {
+		if v.panel.Peek() == id {
+			v.panel.Set(panelClosed)
+			return
+		}
+		v.panel.Set(id)
+	})
 }
 
 func fixed(label string) func() string { return func() string { return label } }

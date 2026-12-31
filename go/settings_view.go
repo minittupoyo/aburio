@@ -28,7 +28,7 @@ func (v *view) settingsPage(p *Page) {
 		v.settingsSection("再生",
 			settingRow{title: "関連曲の自動追加", note: "キューの残りが少なくなると、関連する曲を追加します",
 				key: "radio", on: func(st Settings) bool { return st.Radio }},
-			settingRow{title: "再生履歴の記録", note: "30秒以上(短い曲は半分以上)聞いた曲を、最近再生した曲に記録します",
+			settingRow{title: "再生履歴の記録", note: "30秒以上(短い曲は半分以上)聞いた曲を、最近再生した曲とクイックピックに使います",
 				key: "history", on: func(st Settings) bool { return st.History }},
 		)
 		v.settingsSection("表示",
@@ -40,6 +40,8 @@ func (v *view) settingsPage(p *Page) {
 				key: "artwork_color", on: func(st Settings) bool { return st.ArtworkColor }},
 			settingRow{title: "動画を非表示", note: "アーティストやプレイリストのページ、自動追加する曲などから動画を除きます",
 				key: "hide_videos", on: func(st Settings) bool { return st.HideVideos }},
+			settingRow{title: "ホームを毎回更新", note: "オフの場合、30分間は同じ内容を表示します",
+				key: "reshuffle_home", on: func(st Settings) bool { return st.ReshuffleHome }},
 			settingRow{title: "動きを減らす", note: "画面の切り替えやスクロールのアニメーションを省きます",
 				key: "reduce_motion", on: func(st Settings) bool { return st.ReduceMotion }},
 		)

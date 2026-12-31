@@ -25,6 +25,7 @@ func main() {
 			a.notice = err.Error()
 		}
 		a.applyAppearance()
+		a.pages.Set([]*Page{newPage(Route{Kind: KindHome})})
 		mygo.NowPlaying.OnCommand(a.onMedia)
 		mygo.NewWindow(mygo.WindowOptions{
 			Title: "aburio", Width: 1280, Height: 820, MinWidth: 960, MinHeight: 640,
