@@ -10,6 +10,7 @@ mod playlist;
 mod scroll;
 mod settings;
 mod titlebar;
+mod updater;
 
 pub use titlebar::CUSTOM_TITLEBAR;
 
@@ -46,7 +47,7 @@ use crate::{
     queue::Queue,
     quick,
     theme::{self, DEFAULT_SEED, Theme, Type, TypeScale},
-    tools,
+    tools, update,
 };
 
 /// 戻る用に保持するページ数
@@ -204,6 +205,7 @@ pub struct Root {
     lyrics_task: Task<()>,
     color_task: Task<()>,
     message_task: Task<()>,
+    update: updater::State,
 }
 
 impl Focusable for Root {
@@ -362,8 +364,13 @@ impl Root {
             lyrics_task: Task::ready(()),
             color_task: Task::ready(()),
             message_task: Task::ready(()),
+            update: Default::default(),
         };
         this.show_root(Route::Home, cx);
+        update::clean_up();
+        if this.library.settings.check_updates {
+            this.check_update(false, cx);
+        }
         this
     }
 

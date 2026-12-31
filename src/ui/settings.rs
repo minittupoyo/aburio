@@ -10,7 +10,7 @@ use crate::{
     library::Appearance,
     listenbrainz,
     theme::{self, DEFAULT_SEED, Theme, Type, TypeScale},
-    tools,
+    tools, update,
 };
 
 const APPEARANCES: [(&str, &str, Appearance); 3] = [
@@ -22,6 +22,7 @@ const IMAGE_CACHE_CHOICES: [usize; 3] = [48, 96, 192];
 
 #[derive(Clone, Copy)]
 enum Toggle {
+    CheckUpdates,
     Radio,
     History,
     Color,
@@ -36,6 +37,7 @@ impl Root {
     fn toggle_setting(&mut self, toggle: Toggle, cx: &mut Context<Self>) {
         let settings = &mut self.library.settings;
         let value = match toggle {
+            Toggle::CheckUpdates => &mut settings.check_updates,
             Toggle::Radio => &mut settings.radio,
             Toggle::History => &mut settings.history,
             Toggle::Color => &mut settings.artwork_color,
@@ -72,7 +74,7 @@ impl Root {
                 self.extend_queue(cx);
             }
             Toggle::ReduceMotion => cx.set_reduce_motion(on),
-            Toggle::History | Toggle::Reshuffle | Toggle::Scrobble => {}
+            Toggle::History | Toggle::Reshuffle | Toggle::Scrobble | Toggle::CheckUpdates => {}
         }
         cx.notify();
     }
@@ -151,7 +153,7 @@ impl Root {
         } else {
             settings.listenbrainz_url.clone()
         };
-        let sections = [
+        let mut sections = vec![
             (
                 "再生",
                 vec![
@@ -261,13 +263,29 @@ impl Root {
                 ],
             ),
         ];
+        // パッケージマネージャーが更新する場合は出さない
+        if update::install_kind() != update::Install::Managed {
+            sections.push((
+                "アップデート",
+                vec![
+                    self.switch_row(
+                        Toggle::CheckUpdates,
+                        settings.check_updates,
+                        "起動時に更新を確認",
+                        "GitHubに新しいバージョンがあるか確認します",
+                        cx,
+                    ),
+                    self.update_row(cx),
+                ],
+            ));
+        }
 
         div()
             .flex()
             .flex_col()
             .gap_8()
             .max_w(px(720.))
-            .children(sections.map(|(title, rows)| {
+            .children(sections.into_iter().map(|(title, rows)| {
                 let last = rows.len() - 1;
                 div()
                     .flex()
@@ -359,7 +377,11 @@ impl Root {
     }
 }
 
-fn setting_row(title: &'static str, description: impl Into<SharedString>, t: &Theme) -> Pressable {
+pub(super) fn setting_row(
+    title: &'static str,
+    description: impl Into<SharedString>,
+    t: &Theme,
+) -> Pressable {
     segment(title, t)
         .flex()
         .items_center()

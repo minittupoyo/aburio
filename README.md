@@ -11,6 +11,17 @@ GPUI製のYouTube Musicデスクトップクライアント。デザインはMat
 
 yt-dlpとDenoは初回起動時に公式のリリースから取得し、SHA-256を検証してアプリのデータフォルダ(Linuxは`~/.local/share/aburio/bin`)に置く。合計約190MB。yt-dlpは自動で更新する。手元のものを使う場合は環境変数`ABURIO_YTDLP`、`ABURIO_DENO`で指定する。
 
+## アップデート
+
+起動時に新しいリリースがあるか確認する(設定の「起動時に更新を確認」でオフにできる)。適用は設定の「アップデート」から行う。`SHA256SUMS`の署名とファイルのハッシュを検証してから適用する。
+
+| 導入方法 | 動作 |
+| --- | --- |
+| Windows(NSIS、zip)、Linux(tar.gz) | ダウンロードして入れ替え、起動し直す |
+| macOS(pkg) | インストーラーを開いてアプリを終了する |
+| deb、rpm、書き込めない場所 | リリースページを開く |
+| Arch Linux | `pacman`で更新する |
+
 ## インストール(Arch Linux)
 
 x86_64では、`/etc/pacman.conf`に次を追記して`sudo pacman -Syu aburio-bin`を実行します。以降の更新は`pacman -Syu`で届きます。
@@ -65,7 +76,7 @@ git tag v<バージョン>
 git push origin main v<バージョン>
 ```
 
-`.github/workflows/release.yml`が各環境をビルドし、インストーラー、Linuxのtar.gz、Arch Linuxのパッケージとリポジトリのデータベース、Windowsのzip、`SHA256SUMS`を付けたリリースを下書きで作る。内容を確認してから公開する。Actionsの画面から手動で実行すると、リリースは作らず添付ファイルの生成だけを確認できる。
+`.github/workflows/release.yml`が各環境をビルドし、インストーラー、Linuxのtar.gz、Arch Linuxのパッケージとリポジトリのデータベース、Windowsのzip、`SHA256SUMS`を付けたリリースを下書きで作る。内容を確認してから公開する。`SHA256SUMS`の署名には、シークレット`UPDATE_SIGNING_KEY`にEd25519の秘密鍵(PEM)が必要。鍵を変えると`src/update.rs`の公開鍵も変える必要があり、配布済みのアプリは自動で更新できなくなる。Actionsの画面から手動で実行すると、リリースは作らず添付ファイルの生成だけを確認できる。
 
 ## 歌詞
 

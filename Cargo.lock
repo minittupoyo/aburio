@@ -15,6 +15,7 @@ dependencies = [
  "material-colors",
  "raw-window-handle",
  "reqwest 0.13.5",
+ "ring",
  "rodio",
  "rustypipe",
  "serde",

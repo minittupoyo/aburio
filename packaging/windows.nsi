@@ -39,7 +39,38 @@ VIAddVersionKey "LegalCopyright" "GPL-3.0-only"
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "Japanese"
 
+; アプリからの更新では、終了を最大30秒待つ
+Function WaitForExit
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/UPDATE" $1
+  IfErrors done
+  StrCpy $2 0
+  loop:
+    ClearErrors
+    Delete "$INSTDIR\aburio.exe"
+    IfErrors 0 done
+    IntOp $2 $2 + 1
+    IntCmp $2 60 give_up
+    Sleep 500
+    Goto loop
+  give_up:
+    Abort
+  done:
+FunctionEnd
+
+; /Sでは完了ページが出ないので、ここで起動し直す
+Function .onInstSuccess
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/UPDATE" $1
+  IfErrors done
+  Exec '"$INSTDIR\aburio.exe"'
+  done:
+FunctionEnd
+
 Section
+  Call WaitForExit
   SetOutPath "$INSTDIR"
   File "/oname=aburio.exe" "${EXE}"
   File "..\LICENSE"

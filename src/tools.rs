@@ -56,7 +56,7 @@ fn bin_dir() -> PathBuf {
 }
 
 /// `ハッシュ ファイル名`形式とPowerShellの`Hash : ...`形式に対応
-fn find_hash(sums: &str, name: &str) -> Option<String> {
+pub(crate) fn find_hash(sums: &str, name: &str) -> Option<String> {
     let is_hash = |s: &&str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
     let named = sums.lines().find_map(|line| {
         let mut words = line.split_whitespace();
@@ -72,14 +72,14 @@ fn find_hash(sums: &str, name: &str) -> Option<String> {
         .map(str::to_ascii_lowercase)
 }
 
-fn sha256(bytes: &[u8]) -> String {
+pub(crate) fn sha256(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
 }
 
-async fn get(url: &str) -> Result<Vec<u8>> {
+pub(crate) async fn get(url: &str) -> Result<Vec<u8>> {
     let response = reqwest::get(url).await?.error_for_status()?;
     Ok(response.bytes().await?.to_vec())
 }

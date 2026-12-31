@@ -70,6 +70,8 @@ pub struct Settings {
     pub listenbrainz_token: String,
     /// 空なら公式サーバー
     pub listenbrainz_url: String,
+    /// 起動時にアプリの更新を確認する
+    pub check_updates: bool,
 }
 
 impl Default for Settings {
@@ -87,6 +89,7 @@ impl Default for Settings {
             scrobble: true,
             listenbrainz_token: String::new(),
             listenbrainz_url: String::new(),
+            check_updates: true,
         }
     }
 }

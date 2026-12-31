@@ -17,6 +17,7 @@ mod quick;
 mod theme;
 mod tools;
 mod ui;
+mod update;
 
 use std::sync::Arc;
 
